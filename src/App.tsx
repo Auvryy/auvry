@@ -136,14 +136,14 @@ export default function App() {
         onFrame: () => undefined,
         onIntroDone: () => {
           setPhase('live');
-          sound.startMusic('/sound/desk-music.mp3'); // the desk has its own quiet music
+          sound.startMusic(`${import.meta.env.BASE_URL}sound/desk-music.mp3`); // the desk has its own quiet music
         },
         onHold: (p) => holdRef.current?.style.setProperty('--hold', p.toFixed(3)),
         onThreaded: () => setPhase('intro'),
       });
       engineRef.current = engine;
       engine.start();
-      return Promise.all([engine.load(), sound.load(['/sound/click-1.wav', '/sound/click-2.wav'])])
+      return Promise.all([engine.load(), sound.load([`${import.meta.env.BASE_URL}sound/click-1.wav`, `${import.meta.env.BASE_URL}sound/click-2.wav`])])
         .then(() => new Promise((r) => setTimeout(r, Math.max(0, MIN_BLACK - (performance.now() - shown)))))
         .then(() => {
           if (disposed || !engine) return;
@@ -352,7 +352,9 @@ export default function App() {
     if (h.kind === 'inspect') return h.item === 'notebook' ? 'Notebook · Read' : 'Sketch · Read';
     const f = frames[h.frame];
     const name = f?.kind === 'project' ? f.project.title : site.author;
-    return isOpenable(h.frame) ? `${name} · ${f?.kind === 'project' && !f.project.video ? 'Open' : 'Play'}` : name;
+    if (!isOpenable(h.frame)) return name;
+    if (document.body.classList.contains('touching')) return `${name} · Tap again to play`;
+    return `${name} · ${f?.kind === 'project' && !f.project.video ? 'Open' : 'Play'}`;
   };
   hitLabelRef.current = hitLabel;
   // the pointer: things on the desk light up under it; the tag says what a click does
@@ -370,10 +372,13 @@ export default function App() {
     engine.setPointer({ x: (e.clientX / window.innerWidth) * 2 - 1, y: -((e.clientY / window.innerHeight) * 2 - 1) });
     if (openRef.current !== null || phaseRef.current !== 'live') return;
     focusRef.current = null;
+    document.body.classList.toggle('touching', e.pointerType === 'touch');
     const label = hitLabel();
     document.body.classList.toggle('over-picture', label !== '');
     if (tagTextRef.current && label) tagTextRef.current.textContent = label;
-    if (tagRef.current) tagRef.current.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    // under a finger the tag would be hidden or run off the edge: on touch it sits low in the middle
+    const touch = e.pointerType === 'touch';
+    if (tagRef.current) tagRef.current.style.transform = touch ? `translate(${window.innerWidth / 2}px, ${window.innerHeight - 150}px)` : `translate(${e.clientX}px, ${e.clientY}px)`;
   };
   const onPointerDown = (e: React.PointerEvent) => {
     dragRef.current = { x: e.clientX, y: e.clientY, moved: 0 };
@@ -381,7 +386,9 @@ export default function App() {
     touchRef.current = { touch: e.pointerType === 'touch', before: hitLabel() };
     onPointerMove(e);
   };
-  const onPointerLeave = () => {
+  const onPointerLeave = (e: React.PointerEvent) => {
+    // a finger "leaves" after every tap; what it tapped stays chosen, so a second tap can play it
+    if (e.pointerType === 'touch') return;
     engineRef.current?.setPointer(null);
     document.body.classList.remove('over-picture');
   };
@@ -720,7 +727,8 @@ function InspectHud({ item, onClose }: { item: InspectItem; onClose: () => void 
         <span aria-hidden="true">×</span> Put back
       </button>
       <p className="inspect-hint mono" aria-hidden="true">
-        Drag to turn it over · Esc to put back
+        Drag to turn it over · <span className="on-mouse">Esc</span>
+        <span className="on-touch">Tap outside</span> to put back
       </p>
     </div>
   );
