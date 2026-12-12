@@ -61,6 +61,10 @@ export interface Desk {
   readonly played: boolean;
   /** Set once the tape clicks home (or is ejected); read and cleared by the engine. */
   takeClick(): boolean;
+  /** The page has taken the picture: a print leaves the room with it (it comes back when ejected). */
+  handOver(): void;
+  /** Where the picture being played sits in the view (0..1, from the top left), or null. */
+  pictureRect(): { x: number; y: number; w: number; h: number } | null;
   /** Turns the inspected thing by a pointer drag, in radians. */
   spin(dx: number, dy: number): void;
   /** Moves things along; true when something that casts a shadow moved. */
@@ -494,6 +498,8 @@ function drawGrille() {
 const BOARD = { x: 0, y: 560, w: 920, h: 580, z: -486 };
 const NAME = { x: 0, y: 590, w: 270 }; // the name print; the reveal starts on it
 const RACK_X = -95;
+/** The picture inside a print's border, as a share of the print. */
+const PRINT_PIC = { w: 1024 / 1104, h: 683 / 763 };
 const TV = new THREE.Vector3(395, 0, -120);
 const TV_YAW = -0.42;
 const LAMP_BULB = new THREE.Vector3(-470, 400, 40);
@@ -1498,6 +1504,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         for (const t of tapes.values()) t.to = 0;
       } else if (play && play.frame === frame) {
         play.dir = -1;
+        if (play.kind === 'print') prints.get(frame)!.group.visible = true;
         if (play.kind === 'tape') {
           shown = -1;
           screenMat.map = tvIdle;
@@ -1508,6 +1515,46 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
     },
     get busy() {
       return play !== null;
+    },
+    handOver() {
+      if (play && play.kind === 'print') prints.get(play.frame)!.group.visible = false;
+    },
+    pictureRect() {
+      if (!play) return null;
+      let obj: THREE.Object3D;
+      let cx = 0;
+      let cy = 0;
+      let hw = 0;
+      let hh = 0;
+      let z = 0;
+      if (play.kind === 'tape') {
+        obj = tv;
+        [cx, cy, hw, hh, z] = [SCR.x, SCR.y, SCR.w / 2, SCR.h / 2, 12];
+      } else {
+        const pr = prints.get(play.frame)!;
+        obj = pr.group;
+        [hw, hh, z] = [(pr.w * PRINT_PIC.w) / 2, (pr.h * PRINT_PIC.h) / 2, 0.3];
+      }
+      obj.updateMatrixWorld();
+      let x0 = 1;
+      let y0 = 1;
+      let x1 = 0;
+      let y1 = 0;
+      for (const [sx, sy] of [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]) {
+        const v = obj.localToWorld(new THREE.Vector3(cx + sx * hw, cy + sy * hh, z)).project(camera);
+        const x = (v.x + 1) / 2;
+        const y = (1 - v.y) / 2;
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     },
     takeClick() {
       const c = justClicked;
@@ -1602,7 +1649,8 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         }
         const into = ease(sm(T3 + 0.05, PLAY_TIME - 0.05, t));
         if (into > 0) {
-          const dTv = Math.min(SCR.w / 2 / (tanV * aspect), SCR.h / 2 / tanV) * 0.94;
+          // square on to the set, its picture a good size in the middle of the view: the page lifts it out from there
+          const dTv = Math.max(SCR.h / 2 / (tanV * 0.6), SCR.w / 2 / (tanV * aspect * 0.72));
           const tvPose: Pose = { pos: screenWorld.clone().addScaledVector(tvNormal, dTv), look: screenWorld.clone() };
           pose = lerpPose(pose, tvPose, into);
         }
@@ -1628,7 +1676,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         const pr = prints.get(play.frame)!;
         const a = ease(sm(0, 0.22, t));
         const b = ease(sm(0.1, PRINT_TIME, t));
-        const d = Math.min((pr.w * 0.84) / 2 / (tanV * aspect), (pr.h * 0.8) / 2 / tanV);
+        const d = Math.max((pr.h * PRINT_PIC.h) / 2 / (tanV * 0.6), (pr.w * PRINT_PIC.w) / 2 / (tanV * aspect * 0.72));
         const target = camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), d);
         board.worldToLocal(target);
         const off = pr.base.clone();
@@ -1638,7 +1686,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         pr.group.quaternion.copy(printFrom).slerp(camera.quaternion, b);
         pr.group.rotateX(Math.sin(Math.PI * b) * 0.22); // it swings a little on the way
         pr.group.scale.setScalar(1);
-        pr.mat.emissive.setScalar(0.95 * ease(sm(0.25, PRINT_TIME, t)));
+        pr.mat.emissive.setScalar(0.4 * ease(sm(0.25, PRINT_TIME, t)));
         moved = true;
         if (!clicked && play.dir > 0 && t > 0.05) {
           clicked = true;

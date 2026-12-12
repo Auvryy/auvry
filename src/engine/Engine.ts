@@ -1009,6 +1009,14 @@ export class Engine {
     return true;
   }
 
+  /** Where the picture of the tape or print being played sits on the canvas (0..1), or null. */
+  deskPictureRect() {
+    if (!this.onDesk) return null;
+    const r = this.desk!.pictureRect();
+    this.desk!.handOver();
+    return r;
+  }
+
   /** Turns the thing being inspected (a drag, in pixels). */
   spinInspect(dx: number, dy: number) {
     if (!this.desk?.inspecting) return;
