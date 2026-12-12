@@ -30,7 +30,8 @@ The desk is the site. Everything on it is modelled and lit by a desk lamp:
   past on the left; the screen dissolves to whichever channel is being read, and the names
   across the top jump to any of them. It starts on the tape that went in and runs on
   through the rest, so every project can be seen without going back to the rack. The
-  screen takes over from the picture the camera went into and eases into its place;
+  screen starts exactly where the set's picture (or the print's) is in the view, holding
+  the same still, and lifts out of it into its place while the room fades;
   leaving, it switches off like an old set (a bright line, then a dot), and the room fades
   back as the tape comes out of the dark television. Escape or
   "Back to the desk" ejects the tape. On a phone the first tap shows a tape, the second
