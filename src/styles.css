@@ -414,7 +414,7 @@ body.over-picture .stage {
   inset: 0;
   z-index: 20;
   background: var(--tv-bg);
-  animation: tv-in 0.5s ease both;
+  animation: tv-in 0.5s ease backwards;
 }
 @keyframes tv-in {
   from {
@@ -431,8 +431,8 @@ body.over-picture .stage {
   }
 }
 .tape-view.is-leaving {
-  background: transparent;
-  transition: background-color 0.38s ease;
+  background-color: transparent;
+  transition: background-color 0.65s ease 0.55s; /* the set goes off first, then the room comes back */
 }
 .tape-view.is-leaving > :not(.tv-screen) {
   opacity: 0;
@@ -449,10 +449,6 @@ body.over-picture .stage {
   font-size: 13px;
   letter-spacing: 0.12em;
   color: var(--paper);
-}
-.osd-ch,
-.channel-no {
-  color: #ffb35a;
 }
 .eject {
   position: fixed;
@@ -484,7 +480,7 @@ body.over-picture .stage {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: top center;
+  object-position: center;
   opacity: 0;
   transition: opacity 0.7s ease;
 }
@@ -508,36 +504,35 @@ body.over-picture .stage {
     radial-gradient(130% 120% at 50% 45%, transparent 60%, rgba(0, 0, 0, 0.45));
 }
 
-/* the list of channels, bottom left: where you are and a way to any other */
-.tv-index {
+/* the projects, across the top: where you are, and a way to any other */
+.tv-names {
   position: fixed;
-  z-index: 3;
-  left: 28px;
-  bottom: 26px;
+  z-index: 4;
+  top: 22px;
+  left: 50%;
+  translate: -50% 0;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: 26px;
 }
-.tv-index button {
+.tv-names button {
   all: unset;
   cursor: pointer;
   font-size: 12px;
   letter-spacing: 0.08em;
-  padding: 3px 0;
-  color: rgba(237, 227, 209, 0.38);
-  transition: color 0.3s ease;
+  padding: 4px 0;
+  color: rgba(237, 227, 209, 0.4);
+  border-bottom: 1px solid transparent;
+  transition:
+    color 0.3s ease,
+    border-color 0.3s ease;
 }
-.tv-index button span {
-  display: inline-block;
-  width: 3ch;
-}
-.tv-index button:hover,
-.tv-index button:focus-visible,
-.tv-index button.is-on {
+.tv-names button:hover,
+.tv-names button:focus-visible {
   color: var(--paper);
 }
-.tv-index button.is-on span {
-  color: #ffb35a;
+.tv-names button.is-on {
+  color: var(--paper);
+  border-bottom-color: #ffb35a;
 }
 
 .tape-scroll {
@@ -563,11 +558,6 @@ body.over-picture .stage {
   flex-direction: column;
   justify-content: center;
   gap: 16px;
-}
-.channel-no {
-  margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.16em;
 }
 .channel .title {
   margin: 0;
@@ -623,17 +613,25 @@ body.over-picture .stage {
     top: 16px;
   }
   .tv-screen {
-    top: 64px;
+    top: 92px;
     right: 20px;
     width: calc(100vw - 40px);
     translate: none;
     border-radius: 10px;
   }
-  .tv-index {
-    display: none;
+  .tv-names {
+    top: 54px;
+    left: 20px;
+    right: 20px;
+    translate: none;
+    gap: 18px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
   }
+
   .tape-scroll {
-    --under: calc(64px + (100vw - 40px) * 0.625);
+    --under: calc(92px + (100vw - 40px) * 0.625);
     -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--under) + 6px), #000 calc(var(--under) + 40px));
     mask-image: linear-gradient(to bottom, transparent calc(var(--under) + 6px), #000 calc(var(--under) + 40px));
   }
@@ -644,7 +642,7 @@ body.over-picture .stage {
   }
   .channel {
     justify-content: flex-start;
-    padding: calc(64px + (100vw - 40px) * 0.625 + 36px) 0 60px;
+    padding: calc(92px + (100vw - 40px) * 0.625 + 36px) 0 60px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -197,10 +197,9 @@ export default function App() {
     if (stage !== 'playing') return;
     setStage('leaving');
     engineRef.current?.setCovered(false);
-    window.setTimeout(() => {
-      engineRef.current?.closeDesk();
-      setOpen(null);
-    }, 400);
+    // the screen switches off like a set (0.45 s), then the room comes back as the camera pulls away
+    window.setTimeout(() => engineRef.current?.closeDesk(), 450);
+    window.setTimeout(() => setOpen(null), 1150);
   };
   // once the page has rolled in it covers the desk, which can stop drawing
   useEffect(() => {
@@ -555,6 +554,12 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
     root.querySelectorAll('.channel').forEach((el) => seen.observe(el));
     return () => seen.disconnect();
   }, []);
+  // on a phone the row of names is wider than the screen: keep the current one in it
+  useEffect(() => {
+    const nav = document.querySelector('.tv-names');
+    const on = nav?.querySelector<HTMLElement>('.is-on');
+    if (nav && on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2, behavior: 'smooth' });
+  }, [current]);
   // only the channel on screen moves
   useEffect(() => {
     screenRef.current?.querySelectorAll('video').forEach((v) => {
@@ -562,33 +567,62 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
       else v.pause();
     });
   }, [current]);
-  // the screen fills the view, then settles into its place (and back out when leaving)
-  const settle = (out: boolean) => {
+  // arriving, the screen takes over from the picture the camera went into (it fades in over it, warm like
+  // the set's glass) and then eases into its place; leaving, it switches off like a television
+  useLayoutEffect(() => {
     const el = screenRef.current;
     if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const r = el.getBoundingClientRect();
     const full = { top: '0px', left: '0px', width: `${window.innerWidth}px`, height: `${window.innerHeight}px`, borderRadius: '0px', translate: '0 0' };
     const home = { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px`, borderRadius: getComputedStyle(el).borderRadius, translate: '0 0' };
-    el.animate(out ? [home, full] : [full, home], { duration: out ? 380 : 760, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: out ? 'forwards' : 'none' });
-  };
-  useLayoutEffect(() => settle(false), []);
+    const warm = 'sepia(0.35) saturate(0.85) brightness(1.08) blur(1.2px)';
+    el.animate(
+      [
+        { ...full, opacity: 0, filter: warm, offset: 0 },
+        { ...full, opacity: 1, filter: warm, offset: 0.22 },
+        { ...full, opacity: 1, filter: 'none', offset: 0.4 },
+        { ...home, opacity: 1, filter: 'none', offset: 1 },
+      ],
+      { duration: 1500, easing: 'cubic-bezier(0.45, 0, 0.25, 1)' },
+    );
+    // the set's glass showed the middle of the picture, a little closer: start there and let it out
+    el.querySelector('.tv-layer.is-on')?.animate([{ transform: 'scale(1.28)' }, { transform: 'scale(1.28)', offset: 0.3 }, { transform: 'none' }], {
+      duration: 1500,
+      easing: 'cubic-bezier(0.45, 0, 0.25, 1)',
+    });
+  }, []);
   useLayoutEffect(() => {
-    if (leaving) settle(true);
+    const el = screenRef.current;
+    if (!leaving || !el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    el.animate(
+      [
+        { transform: 'none', filter: 'brightness(1)', opacity: 1 },
+        { transform: 'scale(1, 0.006)', filter: 'brightness(4) saturate(0)', opacity: 1, offset: 0.5 },
+        { transform: 'scale(0.004, 0.006)', filter: 'brightness(6) saturate(0)', opacity: 1, offset: 0.82 },
+        { transform: 'scale(0, 0)', filter: 'brightness(6) saturate(0)', opacity: 0 },
+      ],
+      { duration: 450, easing: 'cubic-bezier(0.5, 0, 0.75, 0)', fill: 'forwards' },
+    );
   }, [leaving]);
   const counter = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const num = (f: number) => String(channels.indexOf(f) + 1).padStart(2, '0');
   const jump = (f: number) => scrollRef.current?.querySelector(`[data-frame="${f}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   return (
     <section className={`tape-view ${leaving ? 'is-leaving' : ''}`} role="dialog" aria-label={frameName(frame)}>
       <div className="osd mono" aria-hidden="true">
         <span>PLAY ▶</span>
-        <span className="osd-ch">CH {num(current)}</span>
         <span>{counter}</span>
       </div>
       <button ref={ejectRef} className="mono link eject" onClick={onEject}>
         <span aria-hidden="true">⏏</span> Back to the desk
       </button>
+      <nav className="tv-names mono" aria-label="Projects">
+        {channels.map((f) => (
+          <button key={f} className={f === current ? 'is-on' : ''} onClick={() => jump(f)} aria-current={f === current}>
+            {frameName(f)}
+          </button>
+        ))}
+      </nav>
 
       <div className="tv-screen" ref={screenRef} aria-hidden="true">
         {order.map((fr) => {
@@ -601,20 +635,12 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
         <span className="tv-glass" />
       </div>
 
-      <nav className="tv-index mono" aria-label="Channels">
-        {channels.map((f) => (
-          <button key={f} className={f === current ? 'is-on' : ''} onClick={() => jump(f)} aria-current={f === current}>
-            <span>{num(f)}</span> {frameName(f)}
-          </button>
-        ))}
-      </nav>
 
       <div className="tape-scroll" ref={scrollRef}>
         {order.map((fr) => {
           const f = frames[fr];
           return (
             <article key={fr} className="channel" data-frame={fr} aria-label={frameName(fr)}>
-              <p className="mono channel-no">CH {num(fr)}</p>
               {f.kind === 'project' ? (
                 <>
                   <h2 className="title">{f.project.title}</h2>
