@@ -491,8 +491,8 @@ function drawGrille() {
 /** Where things are. */
 const BOARD = { x: 0, y: 560, w: 920, h: 580, z: -486 };
 const NAME = { x: 0, y: 590, w: 270 }; // the name print; the reveal starts on it
-const RACK_X = -40;
-const TV = new THREE.Vector3(330, 0, -120);
+const RACK_X = -95;
+const TV = new THREE.Vector3(395, 0, -120);
 const TV_YAW = -0.42;
 const LAMP_BULB = new THREE.Vector3(-470, 400, 40);
 
@@ -1292,8 +1292,8 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         : fit(new THREE.Vector3(0, 575, -490), new THREE.Vector3(0, -0.14, 1), BOARD.w + 140, BOARD.h + 90),
     desk: () =>
       aspect < 0.9
-        ? fit(new THREE.Vector3(175, 110, -185), new THREE.Vector3(0, 0.5, 1), 740, 520)
-        : fit(new THREE.Vector3(165, 120, -175), new THREE.Vector3(0, 0.55, 1), 900, 500),
+        ? fit(new THREE.Vector3(150, 110, -185), new THREE.Vector3(0, 0.5, 1), 980, 600)
+        : fit(new THREE.Vector3(170, 120, -175), new THREE.Vector3(0, 0.55, 1), 1000, 540),
     notes: () => (aspect < 0.9 ? fit(new THREE.Vector3(-20, 0, 240), new THREE.Vector3(0, 1.8, 0.7), 470, 520) : fit(new THREE.Vector3(60, 0, 255), new THREE.Vector3(0, 1.8, 0.75), 900, 470)),
   };
   const cur: Pose = views.desk();
