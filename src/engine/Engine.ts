@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import { createCanister, LEADER_MAX, type Canister } from './canister';
-import { createDesk, PLAY_TIME, type Desk, type DeskHit, type DeskItem, type DeskNotes, type DeskView, type InspectItem } from './desk';
+import { createDesk, type Desk, type DeskHit, type DeskItem, type DeskNotes, type DeskView, type InspectItem } from './desk';
 export type { DeskHit, DeskView, InspectItem };
 import { compositeFrag, fullscreenVert } from './shaders';
 import type { Sound } from './sound';
@@ -916,7 +916,7 @@ export class Engine {
     if (op) {
       op.t += dt;
       // the page plays once the tape is in and the camera has gone into the picture
-      if (!op.told && (this.opts.reducedMotion || d.playT >= PLAY_TIME - 0.02)) {
+      if (!op.told && (this.opts.reducedMotion || d.played)) {
         op.told = true;
         this.opts.onOpened?.(op.frame);
       }
@@ -997,13 +997,15 @@ export class Engine {
   }
 
   /** Takes a tape out of the rack and puts it in the television; its page plays once it is in. */
-  openDesk(frame: number) {
+  openDesk(frame: number, from: 'tape' | 'print' = 'tape') {
     if (!this.onDesk || this.opening || this.desk?.inspecting || this.desk?.busy) return false;
     const d = this.desk!;
-    d.lift(frame, true);
+    d.hover(null);
+    this.deskHitNow = null;
+    d.lift(frame, true, from);
     if (!d.busy) return false;
     this.opening = { frame, t: 0, told: false };
-    this.opts.sound.click(0.4, 0, 1); // drawn out of the rack
+    if (from === 'tape') this.opts.sound.click(0.4, 0, 1); // drawn out of the rack
     return true;
   }
 

@@ -54,11 +54,11 @@ export interface Desk {
   pick(ndc: THREE.Vector2 | null): DeskHit;
   hover(hit: DeskHit): void;
   /** Takes a cassette (or print) up; `open` false puts it back. */
-  lift(frame: number, open: boolean): void;
+  lift(frame: number, open: boolean, kind?: 'tape' | 'print'): void;
   /** True while a tape is going into the television or coming out. */
   readonly busy: boolean;
-  /** Seconds into putting the tape in (0..PLAY_TIME). */
-  readonly playT: number;
+  /** True once the tape is in and the camera is in its picture, or the print is up close. */
+  readonly played: boolean;
   /** Set once the tape clicks home (or is ejected); read and cleared by the engine. */
   takeClick(): boolean;
   /** Turns the inspected thing by a pointer drag, in radians. */
@@ -318,6 +318,8 @@ function drawNegative(pics: Pic[]) {
 const TAPE = { w: 187, d: 103, h: 25 };
 /** How long putting a tape in the television takes, up to the page appearing (seconds). */
 export const PLAY_TIME = 2.35;
+/** How long a print takes to come down off the board and up to the eye (seconds). */
+export const PRINT_TIME = 1.05;
 
 /** A strip of masking tape, torn at both ends, stuck on a little crooked. */
 function maskingTape(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rot: number, r: () => number) {
@@ -661,13 +663,20 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
     g.rotation.z = rot;
     board.add(g);
     softShadow(w, h, g, -0.4);
-    const m = add(new THREE.PlaneGeometry(w, h), std({ map, roughness: 0.7 }), g, false, false);
+    // its own picture lights it once it is taken down and held up to the eye
+    const m = add(new THREE.PlaneGeometry(w, h), std({ map, roughness: 0.7, emissiveMap: map, emissive: 0x000000 }), g, false, false);
     m.position.z = 0.2;
-    for (const [px, py] of pins) pin(g, px, py, 0.5);
+    // the pins belong to the board: a print taken down leaves them behind
+    const pinsAt = new THREE.Group();
+    pinsAt.position.copy(g.position);
+    pinsAt.rotation.copy(g.rotation);
+    board.add(pinsAt);
+    for (const [px, py] of pins) pin(pinsAt, px, py, 0.5);
     return { group: g, mesh: m };
   };
 
-  const prints = new Map<number, { group: THREE.Group; base: THREE.Vector3; lift: number; to: number }>();
+  type Print = { group: THREE.Group; mat: THREE.MeshStandardMaterial; base: THREE.Vector3; rot: number; w: number; h: number; lift: number; to: number };
+  const prints = new Map<number, Print>();
   const nameItem = items.find((it) => it.frame === 0) ?? items[0];
   // the name print: the size of the roll's title frame as the reveal starts, so the cut can't be seen
   const nameW = NAME.w + 26;
@@ -679,7 +688,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       [nameW / 2 - 12, nameH / 2 - 12],
     ]);
     pickables.set(p.mesh, { kind: 'print', frame: nameItem.frame });
-    prints.set(nameItem.frame, { group: p.group, base: p.group.position.clone(), lift: 0, to: 0 });
+    prints.set(nameItem.frame, { group: p.group, mat: p.mesh.material as THREE.MeshStandardMaterial, base: p.group.position.clone(), rot: 0, w: nameW, h: nameH, lift: 0, to: 0 });
   }
   const spots: [number, number, number][] = [
     [-300, 700, 0.04],
@@ -697,7 +706,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       const h = (174 * 2) / 3 + 16;
       const p = pinned(tex(drawPrint(pics.get(it.frame)!, 11 + i * 7)), w, h, x, y, rot);
       pickables.set(p.mesh, { kind: 'print', frame: it.frame });
-      prints.set(it.frame, { group: p.group, base: p.group.position.clone(), lift: 0, to: 0 });
+      prints.set(it.frame, { group: p.group, mat: p.mesh.material as THREE.MeshStandardMaterial, base: p.group.position.clone(), rot, w, h, lift: 0, to: 0 });
     });
   // a length of negative across the top
   {
@@ -925,9 +934,10 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
   const screenWorld = tv.localToWorld(new THREE.Vector3(SCR.x, SCR.y, 14));
   const tvQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), TV_YAW);
   // the tape that is going in, or coming out, and how far along it is (seconds)
-  let play: { frame: number; t: number; dir: 1 | -1 } | null = null;
+  let play: { frame: number; t: number; dir: 1 | -1; kind: 'tape' | 'print' } | null = null;
   let clicked = false;
   let justClicked = false;
+  const printFrom = new THREE.Quaternion();
   // the inspected thing can be turned over by dragging
   let spinYaw = 0;
   let spinPitch = 0;
@@ -1478,10 +1488,11 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         flickT = k >= 0 ? 0 : 1;
       }
     },
-    lift(frame, open) {
+    lift(frame, open, kind = 'tape') {
       if (open) {
-        if (play || !tapes.has(frame)) return;
-        play = { frame, t: 0, dir: 1 };
+        if (play || !(kind === 'tape' ? tapes.has(frame) : prints.has(frame))) return;
+        play = { frame, t: 0, dir: 1, kind };
+        for (const p of prints.values()) p.to = 0;
         clicked = false;
         for (const t of tapes.values()) t.to = 0;
       } else if (play && play.frame === frame) {
@@ -1497,8 +1508,8 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       justClicked = false;
       return c;
     },
-    get playT() {
-      return play ? play.t : 0;
+    get played() {
+      return play !== null && play.dir > 0 && play.t >= (play.kind === 'tape' ? PLAY_TIME : PRINT_TIME) - 0.02;
     },
     spin(dx, dy) {
       spinYaw += dx;
@@ -1538,7 +1549,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         pose = cur;
       }
       // putting a tape in: the camera goes to the television and into its picture
-      if (play) {
+      if (play && play.kind === 'tape') {
         const T1 = 0.35;
         const T2 = 1.0;
         const T3 = 1.35;
@@ -1594,6 +1605,37 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       camera.position.copy(pose.pos).add(new THREE.Vector3(smoothP.x * dist * 0.02 * camPar, smoothP.y * dist * 0.012 * camPar, 0));
       camera.lookAt(pose.look.clone().add(new THREE.Vector3(smoothP.x * dist * 0.035 * camPar, smoothP.y * dist * 0.03 * camPar, 0)));
       camera.updateMatrixWorld();
+
+      // a print taken down off the board: it comes off its pins and up to you until its picture fills the view
+      if (play && play.kind === 'print') {
+        play.t = Math.min(PRINT_TIME, Math.max(0, play.t + dt * play.dir * (play.dir > 0 ? 1 : 1.5)));
+        const t = play.t;
+        const pr = prints.get(play.frame)!;
+        const a = ease(sm(0, 0.22, t));
+        const b = ease(sm(0.1, PRINT_TIME, t));
+        const d = Math.min((pr.w * 0.84) / 2 / (tanV * aspect), (pr.h * 0.8) / 2 / tanV);
+        const target = camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), d);
+        board.worldToLocal(target);
+        const off = pr.base.clone();
+        off.z += 24 * a;
+        pr.group.position.lerpVectors(off, target, b);
+        printFrom.setFromEuler(new THREE.Euler(0, 0, pr.rot * (1 - a)));
+        pr.group.quaternion.copy(printFrom).slerp(camera.quaternion, b);
+        pr.group.rotateX(Math.sin(Math.PI * b) * 0.22); // it swings a little on the way
+        pr.group.scale.setScalar(1);
+        pr.mat.emissive.setScalar(0.95 * ease(sm(0.25, PRINT_TIME, t)));
+        moved = true;
+        if (!clicked && play.dir > 0 && t > 0.05) {
+          clicked = true;
+          justClicked = true; // the pin comes out
+        }
+        if (play.dir < 0 && t <= 0) {
+          pr.group.position.copy(pr.base);
+          pr.group.rotation.set(0, 0, pr.rot);
+          pr.mat.emissive.setScalar(0);
+          play = null;
+        }
+      }
 
       if (inspectActive !== null) {
         const item = inspectables[inspectActive];
@@ -1689,14 +1731,15 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         tp.group.position.set(tp.home.x, tp.home.y + Math.max(0, tp.out) * 0.03, tp.home.z + tp.out);
         tp.group.rotation.set(-Math.max(0, tp.out) * 0.0009, Math.sin(now * 26) * 0.018 * tp.wobble, 0);
       }
-      for (const p of prints.values()) {
+      for (const [f, p] of prints) {
+        if (play && play.kind === 'print' && play.frame === f) continue;
         p.lift += (p.to - p.lift) * (1 - Math.exp(-dt * 9));
         p.group.position.set(p.base.x, p.base.y + p.lift * 3, p.base.z + p.lift * 8);
         p.group.scale.setScalar(1 + p.lift * 0.025);
       }
       // the television comes on with a flicker when there is something to show
       flickT += dt;
-      const playing = play !== null && play.t >= 1.35;
+      const playing = play !== null && play.kind === 'tape' && play.t >= 1.35;
       const target = playing ? 1.2 : shown >= 0 ? 1 : 0.3;
       screenB += (target - screenB) * (1 - Math.exp(-dt * 10));
       const flick = shown >= 0 && flickT < 0.18 ? 0.55 + 0.45 * Math.abs(Math.sin(flickT * 90)) : 1;
