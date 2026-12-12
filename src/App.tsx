@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Engine, type DeskView, type InspectItem, type Layout, type PlaySource } from './engine/Engine';
 import { Sound } from './engine/sound';
 import type { FrameArt } from './engine/world';
@@ -118,7 +118,11 @@ export default function App() {
             contactHref: site.github,
           },
         },
-        onOpened: () => setStage('playing'),
+        onOpened: () => {
+          // where the picture is in the room right now: the page's screen lifts it out from there
+          fromRectRef.current = engineRef.current?.deskPictureRect() ?? null;
+          setStage('playing');
+        },
         onDeskHit: () => {
           if (openRef.current !== null || phaseRef.current !== 'live') return;
           const label = hitLabelRef.current();
@@ -204,7 +208,7 @@ export default function App() {
   // once the page has rolled in it covers the desk, which can stop drawing
   useEffect(() => {
     if (stage !== 'playing') return;
-    const id = window.setTimeout(() => engineRef.current?.setCovered(true), 700);
+    const id = window.setTimeout(() => engineRef.current?.setCovered(true), 1400);
     return () => window.clearTimeout(id);
   }, [stage]);
 
@@ -382,6 +386,7 @@ export default function App() {
     document.body.classList.remove('over-picture');
   };
   const dragRef = useRef<{ x: number; y: number; moved: number } | null>(null);
+  const fromRectRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const onStageClick = () => {
     const engine = engineRef.current;
     if (!engine || phase !== 'live' || open !== null) return;
@@ -511,7 +516,7 @@ export default function App() {
 
       {inspecting !== null && open === null && <InspectHud item={inspecting} onClose={closeInspect} />}
 
-      {open !== null && stage !== 'finding' && <TapeView frame={open} leaving={stage === 'leaving'} soundOn={soundOn} onEject={close} channels={channels} onChannel={(f) => soundRef.current?.duckMusic(frames[f]?.kind === 'title')} />}
+      {open !== null && stage !== 'finding' && <TapeView frame={open} leaving={stage === 'leaving'} soundOn={soundOn} onEject={close} from={fromRectRef.current} channels={channels} onChannel={(f) => soundRef.current?.duckMusic(frames[f]?.kind === 'title')} />}
     </div>
   );
 }
@@ -523,7 +528,23 @@ export default function App() {
  * to the rack for the next one. The screen begins as the whole view (where the camera ended up, in the
  * television or up against a print) and settles into its place; leaving, it grows back out.
  */
-function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { frame: number; leaving: boolean; soundOn: boolean; onEject: () => void; channels: number[]; onChannel: (frame: number) => void }) {
+function TapeView({
+  frame,
+  leaving,
+  soundOn,
+  onEject,
+  from,
+  channels,
+  onChannel,
+}: {
+  frame: number;
+  leaving: boolean;
+  soundOn: boolean;
+  onEject: () => void;
+  from: { x: number; y: number; w: number; h: number } | null;
+  channels: number[];
+  onChannel: (frame: number) => void;
+}) {
   const ejectRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -531,6 +552,7 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
   const at = Math.max(0, channels.indexOf(frame));
   const order = [...channels.slice(at), ...channels.slice(0, at)];
   const [current, setCurrent] = useState(frame);
+  const [settled, setSettled] = useState(false);
   useEffect(() => ejectRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions), [frame]);
   useEffect(() => {
     const id = window.setInterval(() => setSeconds((s) => s + 1), 1000);
@@ -560,37 +582,41 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
     const on = nav?.querySelector<HTMLElement>('.is-on');
     if (nav && on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2, behavior: 'smooth' });
   }, [current]);
-  // only the channel on screen moves
+  // only the channel on screen moves, and not until the screen has settled (until then it shows the still
+  // the set was showing)
+  const [rolling, setRolling] = useState<number[]>([]);
   useEffect(() => {
     screenRef.current?.querySelectorAll('video').forEach((v) => {
-      if (Number(v.dataset.frame) === current) void v.play().catch(() => undefined);
+      if (settled && Number(v.dataset.frame) === current) void v.play().catch(() => undefined);
       else v.pause();
     });
-  }, [current]);
-  // arriving, the screen takes over from the picture the camera went into (it fades in over it, warm like
-  // the set's glass) and then eases into its place; leaving, it switches off like a television
+  }, [current, settled]);
+  // arriving, the screen is the picture in the room: it starts exactly where the set's picture (or the
+  // print's) is in the view, looking as it does there, and lifts out of it into its place
   useLayoutEffect(() => {
     const el = screenRef.current;
-    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setSettled(true);
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     const r = el.getBoundingClientRect();
-    const full = { top: '0px', left: '0px', width: `${window.innerWidth}px`, height: `${window.innerHeight}px`, borderRadius: '0px', translate: '0 0' };
+    const at = from ?? { x: 0, y: 0, w: 1, h: 1 };
+    const start = { top: `${at.y * vh}px`, left: `${at.x * vw}px`, width: `${at.w * vw}px`, height: `${at.h * vh}px`, borderRadius: '3px', translate: '0 0' };
     const home = { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px`, borderRadius: getComputedStyle(el).borderRadius, translate: '0 0' };
-    const warm = 'sepia(0.35) saturate(0.85) brightness(1.08) blur(1.2px)';
-    el.animate(
+    const glass = 'sepia(0.3) saturate(0.85) brightness(1.05) contrast(0.92)';
+    const a = el.animate(
       [
-        { ...full, opacity: 0, filter: warm, offset: 0 },
-        { ...full, opacity: 1, filter: warm, offset: 0.22 },
-        { ...full, opacity: 1, filter: 'none', offset: 0.4 },
+        { ...start, opacity: 0, filter: glass, boxShadow: 'none', offset: 0 },
+        { ...start, opacity: 1, filter: glass, boxShadow: 'none', offset: 0.14, easing: 'cubic-bezier(0.55, 0, 0.2, 1)' },
         { ...home, opacity: 1, filter: 'none', offset: 1 },
       ],
-      { duration: 1500, easing: 'cubic-bezier(0.45, 0, 0.25, 1)' },
+      { duration: 1250 },
     );
-    // the set's glass showed the middle of the picture, a little closer: start there and let it out
-    el.querySelector('.tv-layer.is-on')?.animate([{ transform: 'scale(1.28)' }, { transform: 'scale(1.28)', offset: 0.3 }, { transform: 'none' }], {
-      duration: 1500,
-      easing: 'cubic-bezier(0.45, 0, 0.25, 1)',
-    });
-  }, []);
+    a.onfinish = () => setSettled(true);
+    return () => a.cancel();
+  }, []); // once, as the page arrives
   useLayoutEffect(() => {
     const el = screenRef.current;
     if (!leaving || !el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -629,7 +655,13 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
           const f = frames[fr];
           const on = fr === current ? ' is-on' : '';
           if (f.kind !== 'project') return site.introVideo ? <video key={fr} data-frame={fr} className={`tv-layer${on}`} src={site.introVideo} muted={!soundOn} loop playsInline preload="metadata" /> : <div key={fr} className={`tv-layer tv-card${on}`}>{site.author}</div>;
-          if (f.project.video) return <video key={fr} data-frame={fr} className={`tv-layer${on}`} src={f.project.video} muted loop playsInline preload="metadata" />;
+          if (f.project.video)
+            return (
+              <Fragment key={fr}>
+                <video data-frame={fr} className={`tv-layer${on}`} src={f.project.video} muted loop playsInline preload="auto" onPlaying={() => setRolling((r) => (r.includes(fr) ? r : [...r, fr]))} />
+                {f.project.image && <img className={`tv-layer tv-still${fr === current && !rolling.includes(fr) ? ' is-on' : ''}`} src={f.project.image} alt="" />}
+              </Fragment>
+            );
           return f.project.image ? <img key={fr} className={`tv-layer${on}`} src={f.project.image} alt="" loading={fr === frame ? 'eager' : 'lazy'} /> : <div key={fr} className={`tv-layer tv-card${on}`}>{f.project.title}</div>;
         })}
         <span className="tv-glass" />
