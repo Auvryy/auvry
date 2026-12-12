@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Engine, type DeskView, type InspectItem, type Layout, type PlaySource } from './engine/Engine';
 import { Sound } from './engine/sound';
 import type { FrameArt } from './engine/world';
@@ -185,9 +185,9 @@ export default function App() {
   };
   const isOpenable = (i: number) => frames[i]?.kind === 'project' || (frames[i]?.kind === 'title' && hasIntro);
   const channels = frames.map((_, i) => i).filter(isOpenable);
-  const openFrame = (i: number) => {
+  const openFrame = (i: number, from: 'tape' | 'print' = 'tape') => {
     if (!isOpenable(i) || inspectingRef.current !== null) return;
-    if (engineRef.current?.openDesk(i)) {
+    if (engineRef.current?.openDesk(i, from)) {
       setOpen(i);
       setStage('finding');
       document.body.classList.remove('over-picture');
@@ -200,7 +200,7 @@ export default function App() {
     window.setTimeout(() => {
       engineRef.current?.closeDesk();
       setOpen(null);
-    }, 300);
+    }, 400);
   };
   // once the page has rolled in it covers the desk, which can stop drawing
   useEffect(() => {
@@ -397,7 +397,7 @@ export default function App() {
     if (touchRef.current.touch && touchRef.current.before !== hitLabel()) return;
     if (h.kind === 'note') window.open(h.href, '_blank', 'noopener');
     else if (h.kind === 'inspect') openInspect(h.item);
-    else openFrame(h.frame);
+    else openFrame(h.frame, h.kind === 'print' ? 'print' : 'tape');
   };
 
   const toggleSound = () => {
@@ -518,94 +518,109 @@ export default function App() {
 }
 
 /**
- * The tape playing: every tape is a channel on the same set, one under the other. The page starts on the
- * tape that went in and scrolls on through the rest, so nobody has to go back to the rack for the next one.
+ * The tape playing. Every tape is a channel on the same set: the screen stays put on one side while the
+ * words of each channel scroll past on the other, and the screen turns over to whichever channel is
+ * being read. It starts on the tape that went in and runs on through the rest, so nobody has to go back
+ * to the rack for the next one. The screen begins as the whole view (where the camera ended up, in the
+ * television or up against a print) and settles into its place; leaving, it grows back out.
  */
 function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { frame: number; leaving: boolean; soundOn: boolean; onEject: () => void; channels: number[]; onChannel: (frame: number) => void }) {
   const ejectRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
   const [seconds, setSeconds] = useState(0);
   const at = Math.max(0, channels.indexOf(frame));
   const order = [...channels.slice(at), ...channels.slice(0, at)];
   const [current, setCurrent] = useState(frame);
-  const [flips, setFlips] = useState(0);
-  // the intro film talks; the music steps back while it is on
-  useEffect(() => {
-    onChannel(current);
-    return () => onChannel(-1);
-  }, [current]); // onChannel is a fresh function each render; only the channel matters
   useEffect(() => ejectRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions), [frame]);
   useEffect(() => {
     const id = window.setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, []);
-  // the channel on the display is the one filling the middle of the screen; pictures only move while seen
+  // the intro film talks; the music steps back while it is on
+  useEffect(() => {
+    onChannel(current);
+    return () => onChannel(-1);
+  }, [current]); // onChannel is a fresh function each render; only the channel matters
+  // the channel is the one whose words fill the middle of the view
   useEffect(() => {
     const root = scrollRef.current;
     if (!root) return;
     const seen = new IntersectionObserver(
       (entries) => {
-        for (const e of entries) {
-          if (!e.isIntersecting) continue;
-          const f = Number((e.target as HTMLElement).dataset.frame);
-          setCurrent((c) => {
-            if (c !== f) setFlips((n) => n + 1);
-            return f;
-          });
-        }
+        for (const e of entries) if (e.isIntersecting) setCurrent(Number((e.target as HTMLElement).dataset.frame));
       },
       { root, rootMargin: '-45% 0px -45% 0px' },
     );
-    const playing = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const v = e.target as HTMLVideoElement;
-          if (e.isIntersecting) void v.play().catch(() => undefined);
-          else v.pause();
-        }
-      },
-      { root, threshold: 0.15 },
-    );
     root.querySelectorAll('.channel').forEach((el) => seen.observe(el));
-    root.querySelectorAll('video').forEach((el) => playing.observe(el));
-    return () => {
-      seen.disconnect();
-      playing.disconnect();
-    };
+    return () => seen.disconnect();
   }, []);
+  // only the channel on screen moves
+  useEffect(() => {
+    screenRef.current?.querySelectorAll('video').forEach((v) => {
+      if (Number(v.dataset.frame) === current) void v.play().catch(() => undefined);
+      else v.pause();
+    });
+  }, [current]);
+  // the screen fills the view, then settles into its place (and back out when leaving)
+  const settle = (out: boolean) => {
+    const el = screenRef.current;
+    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = el.getBoundingClientRect();
+    const full = { top: '0px', left: '0px', width: `${window.innerWidth}px`, height: `${window.innerHeight}px`, borderRadius: '0px', translate: '0 0' };
+    const home = { top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px`, borderRadius: getComputedStyle(el).borderRadius, translate: '0 0' };
+    el.animate(out ? [home, full] : [full, home], { duration: out ? 380 : 760, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: out ? 'forwards' : 'none' });
+  };
+  useLayoutEffect(() => settle(false), []);
+  useLayoutEffect(() => {
+    if (leaving) settle(true);
+  }, [leaving]);
   const counter = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  const ch = (f: number) => `CH ${String(channels.indexOf(f) + 1).padStart(2, '0')}`;
+  const num = (f: number) => String(channels.indexOf(f) + 1).padStart(2, '0');
+  const jump = (f: number) => scrollRef.current?.querySelector(`[data-frame="${f}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   return (
     <section className={`tape-view ${leaving ? 'is-leaving' : ''}`} role="dialog" aria-label={frameName(frame)}>
       <div className="osd mono" aria-hidden="true">
         <span>PLAY ▶</span>
-        <span className="osd-ch">{ch(current)}</span>
+        <span className="osd-ch">CH {num(current)}</span>
         <span>{counter}</span>
       </div>
-      {flips > 0 && <div key={flips} className="channel-flip" aria-hidden="true" />}
       <button ref={ejectRef} className="mono link eject" onClick={onEject}>
         <span aria-hidden="true">⏏</span> Back to the desk
       </button>
+
+      <div className="tv-screen" ref={screenRef} aria-hidden="true">
+        {order.map((fr) => {
+          const f = frames[fr];
+          const on = fr === current ? ' is-on' : '';
+          if (f.kind !== 'project') return site.introVideo ? <video key={fr} data-frame={fr} className={`tv-layer${on}`} src={site.introVideo} muted={!soundOn} loop playsInline preload="metadata" /> : <div key={fr} className={`tv-layer tv-card${on}`}>{site.author}</div>;
+          if (f.project.video) return <video key={fr} data-frame={fr} className={`tv-layer${on}`} src={f.project.video} muted loop playsInline preload="metadata" />;
+          return f.project.image ? <img key={fr} className={`tv-layer${on}`} src={f.project.image} alt="" loading={fr === frame ? 'eager' : 'lazy'} /> : <div key={fr} className={`tv-layer tv-card${on}`}>{f.project.title}</div>;
+        })}
+        <span className="tv-glass" />
+      </div>
+
+      <nav className="tv-index mono" aria-label="Channels">
+        {channels.map((f) => (
+          <button key={f} className={f === current ? 'is-on' : ''} onClick={() => jump(f)} aria-current={f === current}>
+            <span>{num(f)}</span> {frameName(f)}
+          </button>
+        ))}
+      </nav>
+
       <div className="tape-scroll" ref={scrollRef}>
         {order.map((fr) => {
           const f = frames[fr];
           return (
-            <article key={fr} className="tape-page channel" data-frame={fr} aria-label={frameName(fr)}>
-              <p className="mono channel-no" aria-hidden="true">
-                {ch(fr)}
-              </p>
+            <article key={fr} className="channel" data-frame={fr} aria-label={frameName(fr)}>
+              <p className="mono channel-no">CH {num(fr)}</p>
               {f.kind === 'project' ? (
                 <>
-                  {f.project.video ? (
-                    <video className="tape-media" src={f.project.video} muted loop playsInline preload="metadata" />
-                  ) : (
-                    f.project.image && <img className="tape-media" src={f.project.image} alt={`${f.project.title}, screenshot`} loading={fr === frame ? 'eager' : 'lazy'} />
-                  )}
                   <h2 className="title">{f.project.title}</h2>
                   <p className="body">{f.project.summary}</p>
                   <p className="body dim">{f.project.detail}</p>
-                  <p className="mono stack">{f.project.stack.join('  ·  ')}</p>
+                  <p className="mono stack">{f.project.stack.join(' · ')}</p>
                   {f.project.public && (
                     <a className="mono button" href={f.project.repo} target="_blank" rel="noreferrer">
                       View source <span aria-hidden="true">↗</span>
@@ -614,7 +629,6 @@ function TapeView({ frame, leaving, soundOn, onEject, channels, onChannel }: { f
                 </>
               ) : (
                 <>
-                  {site.introVideo && <video className="tape-media" src={site.introVideo} muted={!soundOn} loop playsInline preload="metadata" />}
                   <h2 className="title">{site.author}</h2>
                   <p className="body">{site.line}</p>
                 </>

@@ -406,80 +406,37 @@ body.over-picture .stage {
   }
 }
 
-/* ---------- a tape playing: the deck's display over a page that scrolls ---------- */
+/* ---------- a tape playing: a screen that stays, and the words of each channel scrolling past ---------- */
 
 .tape-view {
+  --tv-bg: #0e0f10;
   position: fixed;
   inset: 0;
   z-index: 20;
-  background:
-    radial-gradient(120% 80% at 50% 0%, rgba(120, 78, 38, 0.22), transparent 60%),
-    #0c0906;
-  animation: tape-in 0.55s steps(1, end) both, tape-settle 0.55s var(--ease) both;
+  background: var(--tv-bg);
+  animation: tv-in 0.5s ease both;
 }
-/* the picture locks in the way a tape finds its tracking: a band of noise runs down once */
-.tape-view::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 18%;
-  z-index: 3;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    0deg,
-    rgba(237, 227, 209, 0.16) 0 1px,
-    transparent 1px 3px,
-    rgba(237, 227, 209, 0.07) 3px 4px,
-    transparent 4px 7px
-  );
-  mix-blend-mode: screen;
-  animation: tape-band 0.7s linear both;
+@keyframes tv-in {
+  from {
+    background-color: transparent;
+  }
+}
+.tape-view > :not(.tv-screen) {
+  animation: tv-words-in 0.6s 0.45s ease both;
+}
+@keyframes tv-words-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 .tape-view.is-leaving {
-  animation: tape-out 0.3s var(--ease) both;
+  background: transparent;
+  transition: background-color 0.38s ease;
 }
-@keyframes tape-settle {
-  0% {
-    transform: translateX(10px) scaleY(1.03);
-    filter: brightness(1.7) blur(1.5px);
-  }
-  30% {
-    transform: translateX(-6px);
-  }
-  55% {
-    transform: translateX(3px);
-    filter: brightness(1.12) blur(0);
-  }
-  100% {
-    transform: none;
-    filter: none;
-  }
-}
-@keyframes tape-in {
-  0% {
-    clip-path: inset(46% 0 46% 0);
-  }
-  12% {
-    clip-path: inset(12% 0 30% 0);
-  }
-  24% {
-    clip-path: inset(0 0 0 0);
-  }
-}
-@keyframes tape-band {
-  from {
-    top: -18%;
-  }
-  to {
-    top: 100%;
-  }
-}
-@keyframes tape-out {
-  to {
-    clip-path: inset(50% 0 50% 0);
-    filter: brightness(1.8);
-  }
+.tape-view.is-leaving > :not(.tv-screen) {
+  opacity: 0;
+  transition: opacity 0.2s ease;
 }
 
 .osd {
@@ -492,7 +449,10 @@ body.over-picture .stage {
   font-size: 13px;
   letter-spacing: 0.12em;
   color: var(--paper);
-  text-shadow: 0 0 8px rgba(255, 214, 170, 0.45);
+}
+.osd-ch,
+.channel-no {
+  color: #ffb35a;
 }
 .eject {
   position: fixed;
@@ -501,116 +461,157 @@ body.over-picture .stage {
   z-index: 4;
 }
 
+/* the screen: fixed on the right, every channel stacked in it, the one being read showing */
+.tv-screen {
+  position: fixed;
+  z-index: 2;
+  top: 50%;
+  right: 5vw;
+  width: min(54vw, 980px);
+  aspect-ratio: 16 / 10;
+  translate: 0 -50%;
+  overflow: hidden;
+  pointer-events: none; /* the wheel and a swipe over it still scroll the channels */
+  border-radius: 14px;
+  background: #050505;
+  box-shadow:
+    0 0 0 1px rgba(237, 227, 209, 0.07),
+    0 40px 120px rgba(0, 0, 0, 0.6);
+}
+.tv-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.tv-layer.is-on {
+  opacity: 1;
+}
+.tv-card {
+  display: grid;
+  place-items: center;
+  font-family: var(--serif, serif);
+  font-size: 48px;
+  color: var(--paper);
+}
+/* scan lines and the curve of the glass, faint */
+.tv-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 3px),
+    radial-gradient(130% 120% at 50% 45%, transparent 60%, rgba(0, 0, 0, 0.45));
+}
+
+/* the list of channels, bottom left: where you are and a way to any other */
+.tv-index {
+  position: fixed;
+  z-index: 3;
+  left: 28px;
+  bottom: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tv-index button {
+  all: unset;
+  cursor: pointer;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  padding: 3px 0;
+  color: rgba(237, 227, 209, 0.38);
+  transition: color 0.3s ease;
+}
+.tv-index button span {
+  display: inline-block;
+  width: 3ch;
+}
+.tv-index button:hover,
+.tv-index button:focus-visible,
+.tv-index button.is-on {
+  color: var(--paper);
+}
+.tv-index button.is-on span {
+  color: #ffb35a;
+}
+
 .tape-scroll {
   position: absolute;
   inset: 0;
+  z-index: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 80px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 80px);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(237, 227, 209, 0.25) transparent;
+  scrollbar-width: none;
 }
-.tape-page {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 92px 28px 120px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+.tape-scroll::-webkit-scrollbar {
+  display: none;
 }
-.tape-media {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-bottom: 26px;
-  border-radius: 3px;
-  background: #000;
-  box-shadow:
-    0 30px 80px rgba(0, 0, 0, 0.55),
-    0 0 0 1px rgba(237, 227, 209, 0.06);
-}
-.tape-page .title {
-  margin: 0;
-  font-weight: 400;
-  font-size: clamp(40px, 5vw, 72px);
-  line-height: 1;
-}
-.tape-page .body {
-  margin: 0;
-  max-width: 62ch;
-  font-size: clamp(19px, 1.6vw, 22px);
-  line-height: 1.4;
-}
-.tape-page .body.dim {
-  font-size: 17px;
-  color: var(--dim);
-}
-.tape-page .stack {
-  margin: 10px 0 0;
-}
-.tape-page .button {
-  align-self: flex-start;
-  margin-top: 12px;
-}
-
-/* every tape is a channel: one under the other, each a screen tall */
+/* each channel's words: a narrow column on the left, one screen tall */
 .channel {
   min-height: 100vh;
   min-height: 100svh;
-  justify-content: center;
-}
-.channel + .channel {
-  border-top: 1px solid rgba(237, 227, 209, 0.08);
-}
-.channel-no {
-  margin: 0 0 4px;
-  font-size: 13px;
-  letter-spacing: 0.14em;
-  color: #ffb35a;
-  text-shadow: 0 0 8px rgba(255, 170, 70, 0.55);
-}
-.osd-ch {
-  color: #ffb35a;
-}
-/* turning the dial: the picture breaks up for a moment, then holds */
-.channel-flip {
-  position: fixed;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(0deg, rgba(237, 227, 209, 0.14) 0 1px, transparent 1px 3px),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  mix-blend-mode: screen;
-  animation: channel-flip 0.32s steps(4, end) both;
-}
-@keyframes channel-flip {
-  0% {
-    opacity: 1;
-    background-position: 0 0, 0 0;
-  }
-  50% {
-    opacity: 0.7;
-    background-position: 0 2px, 60px -40px;
-  }
-  100% {
-    opacity: 0;
-    background-position: 0 0, -30px 70px;
-  }
-}
-.tape-end {
-  min-height: 60vh;
+  box-sizing: border-box;
+  width: calc(95vw - min(54vw, 980px) - 6vw);
+  margin-left: 6vw;
+  padding: 90px 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 16px;
+}
+.channel-no {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+}
+.channel .title {
+  margin: 0;
+  font-weight: 400;
+  font-size: clamp(38px, 4.2vw, 64px);
+  line-height: 1;
+}
+.channel .body {
+  margin: 0;
+  max-width: 40ch;
+  font-size: clamp(17px, 1.3vw, 20px);
+  line-height: 1.45;
+}
+.channel .body.dim {
+  font-size: 15px;
+  color: var(--dim);
+}
+.channel .stack {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+.channel .button,
+.tape-end .button {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+.tape-end {
+  min-height: 70vh;
+  width: calc(95vw - min(54vw, 980px) - 6vw);
+  margin-left: 6vw;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
   color: var(--dim);
   letter-spacing: 0.14em;
 }
+.tape-end p {
+  margin: 0;
+}
 
-@media (max-width: 720px) {
+/* narrow: the screen sits at the top, the words scroll under it */
+@media (max-width: 820px) {
   .osd {
     left: 20px;
     top: 22px;
@@ -621,18 +622,38 @@ body.over-picture .stage {
     right: 20px;
     top: 16px;
   }
-  .tape-page {
-    padding: 76px 20px 96px;
+  .tv-screen {
+    top: 64px;
+    right: 20px;
+    width: calc(100vw - 40px);
+    translate: none;
+    border-radius: 10px;
+  }
+  .tv-index {
+    display: none;
+  }
+  .tape-scroll {
+    --under: calc(64px + (100vw - 40px) * 0.625);
+    -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--under) + 6px), #000 calc(var(--under) + 40px));
+    mask-image: linear-gradient(to bottom, transparent calc(var(--under) + 6px), #000 calc(var(--under) + 40px));
+  }
+  .channel,
+  .tape-end {
+    width: auto;
+    margin: 0 20px;
+  }
+  .channel {
+    justify-content: flex-start;
+    padding: calc(64px + (100vw - 40px) * 0.625 + 36px) 0 60px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .tape-view,
-  .tape-view::before,
-  .channel-flip {
+  .tape-view > * {
     animation: none;
   }
-  .channel-flip {
-    display: none;
+  .tv-layer {
+    transition: none;
   }
 }
 
