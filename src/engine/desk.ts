@@ -941,6 +941,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
   // the inspected thing can be turned over by dragging
   let spinYaw = 0;
   let spinPitch = 0;
+  let spinHeld = 0; // seconds a drag still counts as holding it
 
   // ----- the desk lamp -----
   {
@@ -1497,6 +1498,11 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         for (const t of tapes.values()) t.to = 0;
       } else if (play && play.frame === frame) {
         play.dir = -1;
+        if (play.kind === 'tape') {
+          shown = -1;
+          screenMat.map = tvIdle;
+          displayMat.map = displayTex('- -');
+        }
         clicked = false;
       }
     },
@@ -1512,6 +1518,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       return play !== null && play.dir > 0 && play.t >= (play.kind === 'tape' ? PLAY_TIME : PRINT_TIME) - 0.02;
     },
     spin(dx, dy) {
+      spinHeld = 0.12;
       spinYaw += dx;
       spinPitch = Math.max(-1.4, Math.min(1.4, spinPitch + dy));
     },
@@ -1519,6 +1526,14 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       const k = 1 - Math.exp(-dt * 3);
       smoothP.lerp(pointer, 1 - Math.exp(-dt * 3.5));
       let moved = false;
+      // let go of, a picked-up thing settles back to face you
+      spinHeld -= dt;
+      if (spinHeld <= 0 && (Math.abs(spinYaw) > 1e-4 || Math.abs(spinPitch) > 1e-4)) {
+        const back = Math.exp(-dt * 5);
+        spinYaw *= back;
+        spinPitch *= back;
+        moved = true;
+      }
 
       if (inspectActive !== null) {
         const dir = inspectTarget === inspectActive ? 1 : -1;
@@ -1575,7 +1590,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
           clicked = true;
           justClicked = true;
         }
-        const on = t >= T3 ? 1 : 0;
+        const on = play.dir > 0 && t >= T3 ? 1 : 0;
         if (on) {
           const kk = items.findIndex((it) => it.frame === play!.frame);
           if (shown !== play.frame) {
@@ -1739,8 +1754,9 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
       }
       // the television comes on with a flicker when there is something to show
       flickT += dt;
-      const playing = play !== null && play.kind === 'tape' && play.t >= 1.35;
-      const target = playing ? 1.2 : shown >= 0 ? 1 : 0.3;
+      const playing = play !== null && play.kind === 'tape' && play.dir > 0 && play.t >= 1.35;
+      const off = play !== null && play.kind === 'tape' && play.dir < 0;
+      const target = off ? 0.06 : playing ? 1.2 : shown >= 0 ? 1 : 0.3;
       screenB += (target - screenB) * (1 - Math.exp(-dt * 10));
       const flick = shown >= 0 && flickT < 0.18 ? 0.55 + 0.45 * Math.abs(Math.sin(flickT * 90)) : 1;
       const b = screenB * flick * (0.985 + 0.015 * Math.sin(now * 37));
