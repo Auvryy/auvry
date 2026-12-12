@@ -1,0 +1,10 @@
+node_modules
+dist
+.DS_Store
+*.local
+# assistant files
+CLAUDE.md
+.claude/
+AGENTS.md
+GEMINI.md
+*.tsbuildinfo
