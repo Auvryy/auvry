@@ -734,3 +734,16 @@ body.over-picture .stage {
     animation: none;
   }
 }
+
+/* words that depend on the pointer: a mouse has Esc, a finger taps outside */
+.on-touch {
+  display: none;
+}
+@media (pointer: coarse) {
+  .on-touch {
+    display: inline;
+  }
+  .on-mouse {
+    display: none;
+  }
+}
