@@ -25,16 +25,19 @@ The desk is the site. Everything on it is modelled and lit by a desk lamp:
   number. Clicking draws the tape out, carries it to the television and pushes it in
   through the flap; the set comes on and the camera goes into the picture until it
   fills the screen, and the page plays.
-- **The channels.** The page is every tape, one under the other, starting with the one
-  that went in: scroll on and the set turns to the next channel (CH 01, CH 02 …), with a
-  moment of interference between them, so every project can be seen without going back
-  to the rack. Each one shows the whole screenshot (or the screen recording) uncropped,
-  then the words. Escape or "Back to the desk" ejects the tape. On a phone the first
-  tap shows a tape, the second plays it; on a keyboard the left and right arrows walk
-  along them.
+- **The channels.** The page is every tape as a channel on the same set. The screen
+  stays put on the right (at the top on a phone) while the words of each channel scroll
+  past on the left; the screen dissolves to whichever channel is being read, and the list
+  at the bottom left jumps to any of them. It starts on the tape that went in and runs on
+  through the rest, so every project can be seen without going back to the rack. The
+  screen starts as the whole view, where the camera ended up, and settles into its place;
+  leaving, it grows back out and the camera pulls back from the television. Escape or
+  "Back to the desk" ejects the tape. On a phone the first tap shows a tape, the second
+  plays it; on a keyboard the left and right arrows walk along them.
 - **The board,** above (scroll up, the up arrow, or "Board"): a print of every project,
   the name card, a strip of negative and an index card of the stack, all pinned.
-  Clicking a print opens its project too.
+  Clicking a print takes it down: it comes off its pins and up to you until its
+  picture fills the view, and that project's channel plays.
 - **The notes,** below (scroll down, the down arrow, or "About"): an open notebook with
   the projects and the about text in handwriting, a squared sheet with a pencil sketch
   of how this site works, and a sticky note with your GitHub on it, which opens it.
