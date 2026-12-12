@@ -27,11 +27,12 @@ The desk is the site. Everything on it is modelled and lit by a desk lamp:
   fills the screen, and the page plays.
 - **The channels.** The page is every tape as a channel on the same set. The screen
   stays put on the right (at the top on a phone) while the words of each channel scroll
-  past on the left; the screen dissolves to whichever channel is being read, and the list
-  at the bottom left jumps to any of them. It starts on the tape that went in and runs on
+  past on the left; the screen dissolves to whichever channel is being read, and the names
+  across the top jump to any of them. It starts on the tape that went in and runs on
   through the rest, so every project can be seen without going back to the rack. The
-  screen starts as the whole view, where the camera ended up, and settles into its place;
-  leaving, it grows back out and the camera pulls back from the television. Escape or
+  screen takes over from the picture the camera went into and eases into its place;
+  leaving, it switches off like an old set (a bright line, then a dot), and the room fades
+  back as the tape comes out of the dark television. Escape or
   "Back to the desk" ejects the tape. On a phone the first tap shows a tape, the second
   plays it; on a keyboard the left and right arrows walk along them.
 - **The board,** above (scroll up, the up arrow, or "Board"): a print of every project,
@@ -41,7 +42,8 @@ The desk is the site. Everything on it is modelled and lit by a desk lamp:
 - **The notes,** below (scroll down, the down arrow, or "About"): an open notebook with
   the projects and the about text in handwriting, a squared sheet with a pencil sketch
   of how this site works, and a sticky note with your GitHub on it, which opens it.
-  The notebook and the sheet can be picked up to read; drag to turn them over.
+  The notebook and the sheet can be picked up to read; drag to turn them over, and let go
+  to have them settle back facing you.
 
 Every word on the desk comes from `content.ts`; the handwritten list uses each project's
 `note` field.
