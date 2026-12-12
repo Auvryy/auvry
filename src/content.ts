@@ -1,3 +1,6 @@
+/** A file in public/, wherever the site is served from. */
+const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+
 // Every line here is taken from the projects' own READMEs and stack docs.
 // Edit freely — this file is the only place copy lives.
 
@@ -30,7 +33,7 @@ export const site = {
    * Put the file at /public/intro.mp4 (H.264, about 1280px wide, with faststart).
    * Until that file exists the title frame shows your name card instead.
    */
-  introVideo: '/intro.mp4',
+  introVideo: asset('intro.mp4'),
 };
 
 export const projects: Project[] = [
@@ -46,7 +49,7 @@ export const projects: Project[] = [
     stack: ['Laravel', 'React', 'TypeScript', 'Inertia.js', 'Flutter'],
     repo: 'https://github.com/Auvryy/BagooPH',
     public: false,
-    image: '/projects/bagoo.webp',
+    image: asset('projects/bagoo.webp'),
   },
   {
     id: 'surios',
@@ -60,7 +63,7 @@ export const projects: Project[] = [
     stack: ['SvelteKit', 'PostgreSQL', 'Drizzle', 'Leaflet', 'Gemini API', 'Docker'],
     repo: 'https://github.com/Auvryy/surios-ai',
     public: false,
-    image: '/projects/surios.webp',
+    image: asset('projects/surios.webp'),
   },
   {
     id: 'zeezty',
@@ -75,7 +78,7 @@ export const projects: Project[] = [
     // screenshot: the current build of the repository
     repo: 'https://github.com/Auvryy/zeezty',
     public: false,
-    image: '/projects/zeezty.webp',
+    image: asset('projects/zeezty.webp'),
   },
   {
     id: 'snarx',
@@ -88,7 +91,7 @@ export const projects: Project[] = [
     stack: ['TypeScript', 'Rust', 'Bubblewrap', 'Landlock'],
     repo: 'https://github.com/Auvryy/snarx',
     public: false,
-    image: '/projects/snarx.webp',
+    image: asset('projects/snarx.webp'),
   },
   {
     id: 'xagy',
@@ -101,9 +104,9 @@ export const projects: Project[] = [
     stack: ['Rust', 'ratatui', 'crossterm', 'tokio'],
     repo: 'https://github.com/Auvryy/xagy',
     public: false,
-    image: '/projects/xagy.webp',
+    image: asset('projects/xagy.webp'),
     // a real session in xagy, recorded on this machine
-    video: '/projects/xagy.mp4',
+    video: asset('projects/xagy.mp4'),
   },
 ];
 
