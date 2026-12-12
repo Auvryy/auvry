@@ -529,8 +529,17 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
   const disposables: { dispose(): void }[] = [];
   const textures: THREE.Texture[] = [];
   const keep = <T extends { dispose(): void }>(d: T) => (disposables.push(d), d);
+  // a phone has far less memory for pictures than a laptop: there every large one goes up at half size
+  const lowMemory =
+    window.matchMedia('(pointer: coarse)').matches || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+  const shrink = (c: HTMLCanvasElement) => {
+    if (!lowMemory || Math.max(c.width, c.height) <= 512) return c;
+    const [h, g] = canvas(Math.round(c.width / 2), Math.round(c.height / 2));
+    g.drawImage(c, 0, 0, h.width, h.height);
+    return h;
+  };
   const tex = (c: HTMLCanvasElement, aniso = 8) => {
-    const t = keep(new THREE.CanvasTexture(c));
+    const t = keep(new THREE.CanvasTexture(shrink(c)));
     t.anisotropy = aniso;
     textures.push(t);
     return t;
@@ -1309,7 +1318,7 @@ export async function createDesk(items: DeskItem[], notes: DeskNotes, reducedMot
         : fit(new THREE.Vector3(0, 575, -490), new THREE.Vector3(0, -0.14, 1), BOARD.w + 140, BOARD.h + 90),
     desk: () =>
       aspect < 0.9
-        ? fit(new THREE.Vector3(150, 110, -185), new THREE.Vector3(0, 0.5, 1), 980, 600)
+        ? fit(new THREE.Vector3(175, 110, -185), new THREE.Vector3(0, 0.5, 1), 1060, 620)
         : fit(new THREE.Vector3(170, 120, -175), new THREE.Vector3(0, 0.55, 1), 1000, 540),
     notes: () => (aspect < 0.9 ? fit(new THREE.Vector3(-20, 0, 240), new THREE.Vector3(0, 1.8, 0.7), 470, 520) : fit(new THREE.Vector3(60, 0, 255), new THREE.Vector3(0, 1.8, 0.75), 900, 470)),
   };
