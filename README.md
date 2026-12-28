@@ -4,6 +4,7 @@
 
 **The portfolio of Andy Sarne, told as a roll of film and a desk of video tapes.**
 
+[![Live](https://img.shields.io/badge/Live-portfolio.auvry.me-1b1b1b)](https://portfolio.auvry.me)
 [![CI](https://github.com/Auvryy/auvry/actions/workflows/ci.yml/badge.svg)](https://github.com/Auvryy/auvry/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-c9a56a.svg)](LICENSE)
 ![three.js](https://img.shields.io/badge/three.js-r187-1b1b1b)
@@ -74,15 +75,9 @@ To change the projects, edit `src/content.ts`. A deeper write-up is in [docs/HOW
 
 ## Deployment
 
-Every push to `main` is type-checked and built by [CI](.github/workflows/ci.yml). The
-[deploy workflow](.github/workflows/deploy.yml) publishes the build to GitHub Pages. To host it
-anywhere else, build with the path it will be served from:
+Live at **[portfolio.auvry.me](https://portfolio.auvry.me)**.
 
-```bash
-BASE_PATH=/auvry/ npm run build
-```
-
-### Docker
+Every push to `main` is type-checked, built, and automatically deployed to the Azure VM Docker stack by [Deploy to Azure VM](.github/workflows/deploy-vm.yml). [CI](.github/workflows/ci.yml) also validates pull requests.
 
 To self-host with Docker (optionally behind a Cloudflare Tunnel), copy `.env.example` to `.env`, set `CLOUDFLARE_TUNNEL_TOKEN` if using the tunnel service, and start the stack:
 
@@ -96,7 +91,11 @@ To run only the static Nginx container without the tunnel:
 docker compose up -d --build auvry
 ```
 
-When using Cloudflare Tunnel, route your public hostname to `http://auvry:80`.
+When using Cloudflare Tunnel, route your public hostname to `http://auvry:80`. To build under a subpath instead of `/`:
+
+```bash
+BASE_PATH=/auvry/ npm run build
+```
 
 ## Credits
 
