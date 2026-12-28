@@ -1,0 +1,14 @@
+.git
+.github
+.gitignore
+node_modules
+dist
+docs
+.env
+.env.*
+*.tsbuildinfo
+.DS_Store
+CLAUDE.md
+.claude
+AGENTS.md
+GEMINI.md

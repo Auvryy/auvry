@@ -82,6 +82,22 @@ anywhere else, build with the path it will be served from:
 BASE_PATH=/auvry/ npm run build
 ```
 
+### Docker
+
+To self-host with Docker (optionally behind a Cloudflare Tunnel), copy `.env.example` to `.env`, set `CLOUDFLARE_TUNNEL_TOKEN` if using the tunnel service, and start the stack:
+
+```bash
+docker compose up -d --build
+```
+
+To run only the static Nginx container without the tunnel:
+
+```bash
+docker compose up -d --build auvry
+```
+
+When using Cloudflare Tunnel, route your public hostname to `http://auvry:80`.
+
 ## Credits
 
 - Shutter clicks cut from "Holga shuttersound.ogg" by Doitashimashite, Wikimedia Commons, public domain.

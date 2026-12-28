@@ -1,0 +1,30 @@
+services:
+  auvry:
+    build: .
+    image: auvry-portfolio:local
+    container_name: auvry_web
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:4322:80"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - auvry_net
+
+  auvry-tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: auvry_tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    depends_on:
+      auvry:
+        condition: service_healthy
+    networks:
+      - auvry_net
+
+networks:
+  auvry_net:
+    driver: bridge
