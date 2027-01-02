@@ -68,6 +68,7 @@ export const stripFrag = /* glsl */ `
   uniform vec3 uLeader;
   uniform float uLit;
   uniform float uTime;
+  uniform float uColorOn;
   varying vec2 vFilm;
 
   ${glslCommon}
@@ -112,7 +113,9 @@ export const stripFrag = /* glsl */ `
 
     float grain = vnoise(vec2(sx * 0.45, y * 0.95));
     float sheen = exp(-pow((y - FILM_H * 0.5) / 14.5, 2.0)) * mix(0.035, 0.068, uLit);
-    vec3 acetate = vec3(0.048, 0.050, 0.056) + sheen * vec3(0.88, 0.90, 0.92) + (grain - 0.5) * 0.022;
+    vec3 acetateBase = mix(vec3(0.048, 0.050, 0.056), vec3(0.044, 0.056, 0.090), uColorOn);
+    vec3 sheenCol = mix(vec3(0.88, 0.90, 0.92), vec3(0.76, 0.86, 1.0), uColorOn);
+    vec3 acetate = acetateBase + sheen * sheenCol + (grain - 0.5) * 0.022;
 
     float row = clamp(f - uEdgeFirst, 0.0, uEdgeRows - 1.0);
     float inTopEdge = step(FILM_H - 5.1, y) * step(y, FILM_H - 3.9);
@@ -147,8 +150,29 @@ export const stripFrag = /* glsl */ `
         col = img;
       } else {
         float lum = dot(img, vec3(0.2126, 0.7152, 0.0722));
-        col = mix(vec3(lum), img, 0.05);
-        col = max(col, vec3(0.036, 0.037, 0.044));
+        vec3 monoFrame = mix(vec3(lum), img, 0.05);
+        if (uColorOn > 0.5) {
+          // Curated lively twilight color grade per frame (sapphire, teal-botanical, violet, rose-indigo, cyan — zero orange!)
+          float slot = mod(floor(f + 0.5), 5.0);
+          vec3 sh = vec3(0.050, 0.072, 0.138);
+          vec3 md = vec3(0.24, 0.44, 0.76);
+          vec3 hi = vec3(0.88, 0.94, 1.00);
+          if (slot > 0.5 && slot < 1.5) {
+            sh = vec3(0.045, 0.088, 0.118); md = vec3(0.20, 0.58, 0.54); hi = vec3(0.82, 0.97, 0.94);
+          } else if (slot >= 1.5 && slot < 2.5) {
+            sh = vec3(0.075, 0.058, 0.145); md = vec3(0.46, 0.38, 0.76); hi = vec3(0.92, 0.89, 1.00);
+          } else if (slot >= 2.5 && slot < 3.5) {
+            sh = vec3(0.092, 0.050, 0.105); md = vec3(0.66, 0.30, 0.52); hi = vec3(0.98, 0.84, 0.92);
+          } else if (slot >= 3.5) {
+            sh = vec3(0.048, 0.076, 0.142); md = vec3(0.24, 0.54, 0.80); hi = vec3(0.84, 0.95, 1.00);
+          }
+          vec3 cFrame = mix(sh, md, smoothstep(0.08, 0.54, lum));
+          cFrame = mix(cFrame, hi, smoothstep(0.54, 0.94, lum));
+          col = mix(monoFrame, cFrame, 0.84);
+          col = max(col, vec3(0.044, 0.058, 0.104));
+        } else {
+          col = max(monoFrame, vec3(0.036, 0.037, 0.044));
+        }
       }
       alpha = 1.0;
     } else if (f >= uFogFrom || f < 0.0) {
@@ -211,15 +235,21 @@ export const worldFrag = /* glsl */ `
   }
 `;
 
-/** Real photographic darkroom collage depth layer with per-element refined analog color */
+/** Real photographic darkroom depth layer with living organic ASCII-magic glyph pockets */
 export const layerFrag = /* glsl */ `
   uniform sampler2D tLayer;
+  uniform sampler2D tAscii;
+  uniform float uAsciiCount;
   uniform float uOpacity;
   uniform float uBoost;
   uniform vec3 uShadowColor;
   uniform vec3 uMidColor;
   uniform vec3 uHighlightColor;
   uniform vec2 uRes;
+  uniform float uPx;
+  uniform float uTime;
+  uniform float uMotion;
+  uniform vec2 uPointerUv;
   uniform vec2 uColorOrigin;
   uniform float uColorRadius;
   uniform float uColorFrom;
@@ -245,6 +275,38 @@ export const layerFrag = /* glsl */ `
       cCol = cCol * mix(0.88, 1.12, lum) * uBoost + tooth * 0.014;
       mono = mix(mono, max(cCol, vec3(0.042, 0.050, 0.082)), cf);
       a = mix(a, min(1.0, a * 1.18), cf);
+    }
+
+    // Living ASCII-magic pockets: real element stays smoothly intact (zero boxy tiles!)
+    // while organic drifting clouds & cursor aura shimmer with changing monospaced ASCII glyphs
+    if (uMotion > 0.5 && tex.a > 0.14) {
+      float cellPx = 10.5 * max(uPx, 1.0);
+      vec2 gridCoord = gl_FragCoord.xy / cellPx;
+      vec2 cellId = floor(gridCoord);
+      vec2 cellUv = fract(gridCoord);
+      vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+      float asp = uRes.x / max(uRes.y, 1.0);
+
+      // Smooth continuous organic field (no blocky cell-quantized edges!) + soft cursor aura
+      float driftField = vnoise(gridCoord * 0.105 + vec2(uTime * 0.20, -uTime * 0.15)) * 0.65
+                       + vnoise(gridCoord * 0.24 - vec2(uTime * 0.13, uTime * 0.18)) * 0.35;
+      float pDist = length((suv - uPointerUv) * vec2(asp, 1.0));
+      float cursorBoost = exp(-pDist * pDist * 14.0) * 0.44;
+      float patchMask = smoothstep(0.51, 0.70, driftField + cursorBoost);
+
+      if (patchMask > 0.01) {
+        // Stepped 7fps organic character cycling per cell
+        float tick = floor(uTime * 7.0 + hash12(cellId) * 6.0);
+        float jitter = (hash12(cellId + vec2(tick * 13.7, tick * 29.3)) - 0.5) * 4.8;
+        float glyphIdx = clamp(floor(lum * (uAsciiCount - 1.0) + jitter), 1.0, uAsciiCount - 1.0);
+        vec2 auv = vec2((glyphIdx + clamp(cellUv.x, 0.04, 0.96)) / uAsciiCount, clamp(cellUv.y, 0.04, 0.96));
+        float glyphInk = texture2D(tAscii, auv).a;
+
+        // Soft organic contrast dip (smooth, zero square boxes) + crisp luminous ASCII glyphs on top
+        vec3 baseSoft = mix(mono, mono * 0.74, patchMask * 0.58);
+        vec3 glyphCol = mix(mono * 1.42 + vec3(0.24, 0.26, 0.30), uHighlightColor * 1.12, cf * 0.62);
+        mono = mix(baseSoft, glyphCol, glyphInk * patchMask * 0.88);
+      }
     }
 
     gl_FragColor = vec4(mono, a);
@@ -321,28 +383,29 @@ export const compositeFrag = /* glsl */ `
       s = texture2D(tScene, uv);
     }
 
-    vec3 bg = vec3(0.036, 0.037, 0.044);
+    // Color Mode factor active across ALL stages (intro canister, running reel, and live world!)
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+
+    vec3 bg = mix(vec3(0.036, 0.037, 0.044), vec3(0.048, 0.064, 0.116), cf);
     if (uMode < 1.5) {
       vec2 p = (vUv - uLampC) * vec2(aspect, 1.0);
       float lamp = exp(-dot(p * vec2(0.76, 1.25), p * vec2(0.76, 1.25)) * 2.25);
       float wideHalo = exp(-dot(p * vec2(0.42, 0.68), p * vec2(0.42, 0.68)) * 1.3);
-      bg += vec3(0.095, 0.098, 0.106) * lamp;
-      bg += vec3(0.032, 0.033, 0.038) * wideHalo;
+      vec3 lampCol = mix(vec3(0.095, 0.098, 0.106), vec3(0.118, 0.172, 0.298), cf);
+      vec3 haloCol = mix(vec3(0.032, 0.033, 0.038), vec3(0.046, 0.062, 0.114), cf);
+      bg += lampCol * lamp;
+      bg += haloCol * wideHalo;
     }
 
     vec3 col = s.rgb + bg * (1.0 - s.a);
 
     // Subtle analog film-ring glow right along the expanding radial color wavefront
-    float cf = 0.0;
-    if (uMode > 1.5) {
-      cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
-      if (uWaveEdge > 0.005) {
-        vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
-        float dist = length((suv - uColorOrigin) * vec2(aspect, 1.0));
-        float ring = exp(-pow((dist - uColorRadius) / 0.024, 2.0)) * uWaveEdge;
-        vec3 ringTint = mix(vec3(0.84, 0.87, 0.92), vec3(0.68, 0.82, 0.98), uColorTo);
-        col += ringTint * ring * 0.16;
-      }
+    if (uMode > 1.5 && uWaveEdge > 0.005) {
+      vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+      float dist = length((suv - uColorOrigin) * vec2(aspect, 1.0));
+      float ring = exp(-pow((dist - uColorRadius) / 0.024, 2.0)) * uWaveEdge;
+      vec3 ringTint = mix(vec3(0.84, 0.87, 0.92), vec3(0.68, 0.82, 0.98), uColorTo);
+      col += ringTint * ring * 0.16;
     }
 
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -388,7 +451,8 @@ export const compositeFrag = /* glsl */ `
     float vig = mix(uMode < 0.5 ? 0.52 : 0.82, 1.0, smoothstep(1.08, 0.24, length(vq)));
     col *= vig;
 
-    col = max(col * uExposure, vec3(0.036, 0.037, 0.044) * step(0.01, uExposure));
+    vec3 floorCol = mix(vec3(0.036, 0.037, 0.044), vec3(0.044, 0.058, 0.104), cf);
+    col = max(col * uExposure, floorCol * step(0.01, uExposure));
     gl_FragColor = vec4(col, 1.0);
   }
 `;

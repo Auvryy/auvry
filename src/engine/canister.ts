@@ -14,7 +14,7 @@ export const LEADER_TONGUE_LEN = 56; // tapered leader ahead of Frame 1 (cell 10
 const SERIF = '"Instrument Serif", Georgia, serif';
 const MONO = '"Geist Mono", ui-monospace, monospace';
 
-function drawMonochromeLabel(): THREE.CanvasTexture {
+function drawCanisterLabel(): THREE.CanvasTexture {
   const w = 2048;
   const h = 992;
   const c = document.createElement('canvas');
@@ -22,51 +22,51 @@ function drawMonochromeLabel(): THREE.CanvasTexture {
   c.height = h;
   const g = c.getContext('2d')!;
 
-  g.fillStyle = '#1A1B1F';
+  g.fillStyle = '#141E38';
   g.fillRect(0, 0, w, h);
 
   const sheen = g.createLinearGradient(0, 0, 0, h);
-  sheen.addColorStop(0, 'rgba(245, 245, 242, 0.06)');
-  sheen.addColorStop(0.45, 'rgba(245, 245, 242, 0.01)');
-  sheen.addColorStop(0.55, 'rgba(10, 10, 12, 0.04)');
-  sheen.addColorStop(1, 'rgba(10, 10, 12, 0.22)');
+  sheen.addColorStop(0, 'rgba(196, 222, 255, 0.11)');
+  sheen.addColorStop(0.45, 'rgba(128, 174, 242, 0.03)');
+  sheen.addColorStop(0.58, 'rgba(10, 14, 28, 0.08)');
+  sheen.addColorStop(1, 'rgba(8, 12, 24, 0.28)');
   g.fillStyle = sheen;
   g.fillRect(0, 0, w, h);
 
-  g.fillStyle = 'rgba(232, 232, 228, 0.028)';
+  g.fillStyle = 'rgba(186, 214, 255, 0.036)';
   for (let y = 0; y < h; y += 6) {
     if ((y * 7) % 13 < 4) g.fillRect(0, y, w, 1);
   }
 
-  g.fillStyle = '#E8E8E4';
+  g.fillStyle = '#DCE8FF';
   g.fillRect(0, 68, w, 9);
   g.fillRect(0, h - 77, w, 9);
 
-  g.fillStyle = '#53565E';
-  g.fillRect(0, 92, w, 2);
-  g.fillRect(0, h - 94, w, 2);
+  g.fillStyle = '#6E9CE2';
+  g.fillRect(0, 92, w, 3);
+  g.fillRect(0, h - 95, w, 3);
 
-  g.fillStyle = '#F5F5F2';
+  g.fillStyle = '#F4F8FF';
   g.textBaseline = 'alphabetic';
   g.font = `400 202px ${SERIF}`;
   g.fillText('Auvry', 184, 540);
 
   g.font = `500 46px ${MONO}`;
-  g.fillStyle = 'rgba(232, 232, 228, 0.84)';
+  g.fillStyle = 'rgba(168, 204, 252, 0.94)';
   g.fillText('400', 188, 662);
-  g.fillStyle = 'rgba(196, 199, 206, 0.78)';
-  g.fillText('35 MM · MONO', 188, 734);
+  g.fillStyle = 'rgba(148, 188, 244, 0.86)';
+  g.fillText('35 MM · COLOR', 188, 734);
 
-  g.fillStyle = '#8E929B';
+  g.fillStyle = '#7AAAEF';
   g.fillRect(188, 772, 114, 6);
 
-  g.fillStyle = 'rgba(232, 232, 228, 0.56)';
+  g.fillStyle = 'rgba(216, 232, 255, 0.66)';
   g.font = `400 39px ${MONO}`;
-  ['MONOCHROME NEGATIVE', 'SILVER GELATIN', 'ISO 400 / 27°', 'ANDY SARNE'].forEach((line, i) => {
+  ['COLOR NEGATIVE', 'TWILIGHT EMULSION', 'ISO 400 / 27°', 'ANDY SARNE'].forEach((line, i) => {
     g.fillText(line, 1160, 298 + i * 62);
   });
 
-  g.fillStyle = 'rgba(232, 232, 228, 0.72)';
+  g.fillStyle = 'rgba(216, 232, 255, 0.78)';
   let x = 1160;
   let seed = 11;
   while (x < 1700) {
@@ -101,26 +101,26 @@ export function createCanister(atlas: StripAtlasResources): Canister {
   const group = new THREE.Group();
   scene.add(group);
 
-  // Neutral cool-silver darkroom lighting
-  scene.add(new THREE.AmbientLight(0xd8dce2, 0.38));
+  // Twilight sapphire-silver darkroom studio lighting (Color Mode by default)
+  scene.add(new THREE.AmbientLight(0xc2d6f6, 0.44));
 
-  const key = new THREE.DirectionalLight(0xf6f7f9, 3.3);
+  const key = new THREE.DirectionalLight(0xf2f7ff, 3.3);
   key.position.set(-60, 90, 120);
   scene.add(key);
 
-  const fill = new THREE.DirectionalLight(0x888d96, 0.6);
+  const fill = new THREE.DirectionalLight(0x5a86d0, 0.85);
   fill.position.set(80, -20, 60);
   scene.add(fill);
 
-  const rim = new THREE.DirectionalLight(0xdce1e8, 2.7);
+  const rim = new THREE.DirectionalLight(0x96c4fa, 2.9);
   rim.position.set(60, 40, -90);
   scene.add(rim);
 
-  const topKicker = new THREE.DirectionalLight(0xeef0f4, 0.9);
+  const topKicker = new THREE.DirectionalLight(0xe0eaff, 0.95);
   topKicker.position.set(0, 120, 30);
   scene.add(topKicker);
 
-  const label = drawMonochromeLabel();
+  const label = drawCanisterLabel();
   const disposables: { dispose(): void }[] = [label];
 
   const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
@@ -136,7 +136,7 @@ export function createCanister(atlas: StripAtlasResources): Canister {
   );
   shell.rotation.y = -0.27 * Math.PI * 2 + 0.30;
 
-  const endMat = new THREE.MeshStandardMaterial({ color: 0x202227, metalness: 0.84, roughness: 0.34 });
+  const endMat = new THREE.MeshStandardMaterial({ color: 0x1d2538, metalness: 0.82, roughness: 0.32 });
   for (const s of [1, -1]) {
     const end = addMesh(new THREE.CylinderGeometry(R + 0.72, R + 0.72, 2.2, 96), endMat);
     end.position.y = s * (BODY / 2 + 1.1);
@@ -192,6 +192,7 @@ export function createCanister(atlas: StripAtlasResources): Canister {
     uLeader: { value: new THREE.Vector3(LEADER_MAX - 42, LEADER_MAX, 1.0) },
     uLit: { value: 1.0 },
     uTime: { value: 0 },
+    uColorOn: { value: 1.0 },
   };
 
   const SEG = 260;

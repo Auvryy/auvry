@@ -28,9 +28,12 @@ export type EnginePhase = 'loading' | 'hold' | 'thread' | 'reel' | 'live';
 
 /** Real layout coordinates in CSS pixels measured from the DOM so every darkroom layer locks 1:1. */
 export interface WorldLayoutMetrics {
+  aboutCenterX: number;
   aboutCenterY: number;
+  workStartX: number;
   workTopY: number;
   workShiftX: number;
+  contactCenterX: number;
   contactCenterY: number;
 }
 
@@ -63,10 +66,11 @@ const HOLD_TIME = 1.05;
 const THREAD_TIME = 0.56;
 const REEL_STEP_DURS = [0.34, 0.30, 0.30, 0.32, 0.34, 0.36, 0.38, 0.42, 0.48, 0.54];
 const REEL_FINAL_HOLD = 0.16;
-const COLOR_WAVE_DURATION = 0.92; // smooth, unhurried radial color bloom (seconds)
+const COLOR_WAVE_DURATION = 0.92;
 const PX_PER_UNIT = 10;
 const PLATE_W = 1400;
 const PLATE_H = 660;
+const ASCII_GLYPHS = ' .:-=+*~/\\#%@01X';
 
 const ZERO_V2 = new THREE.Vector2(0, 0);
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -86,6 +90,31 @@ function loadImage(url: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
     img.src = url;
   });
+}
+
+function buildAsciiAtlasTexture(): THREE.CanvasTexture {
+  const cell = 64;
+  const count = ASCII_GLYPHS.length;
+  const c = document.createElement('canvas');
+  c.width = cell * count;
+  c.height = cell;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = '#FFFFFF';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `500 46px "Geist Mono", ui-monospace, monospace`;
+
+  for (let i = 0; i < count; i++) {
+    g.fillText(ASCII_GLYPHS[i], i * cell + cell * 0.5, cell * 0.52);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function renderTitlePlateCanvas(author: string): HTMLCanvasElement {
@@ -132,6 +161,7 @@ export class V2Engine {
   private canCam = new THREE.PerspectiveCamera(26, 1, 0.5, 4000);
   private canister: Canister | null = null;
   private atlas: StripAtlasResources | null = null;
+  private asciiTex: THREE.CanvasTexture | null = null;
 
   private reelScene = new THREE.Scene();
   private reelCam = new THREE.PerspectiveCamera(26, 1, 0.5, 4000);
@@ -149,23 +179,31 @@ export class V2Engine {
   private titleMat: THREE.ShaderMaterial | null = null;
   private placedLayers = new Map<WorldLayerId, PlacedLayer>();
 
-  // Shared reactive uniform references for radial click-to-color wave across ALL world shaders
+  // Shared uniforms across world, layers, title, and composite — Color Mode ON by default!
   private uResShared = { value: new THREE.Vector2(1, 1) };
+  private uPxShared = { value: 1 };
+  private uTimeShared = { value: 0 };
+  private uMotionShared = { value: 1 };
+  private uPointerUvShared = { value: new THREE.Vector2(0.5, 0.5) };
   private uColorOrigin = { value: new THREE.Vector2(0.5, 0.5) };
-  private uColorRadius = { value: 0 };
-  private uColorFrom = { value: 0 };
-  private uColorTo = { value: 0 };
+  private uColorRadius = { value: 4.0 };
+  private uColorFrom = { value: 1 };
+  private uColorTo = { value: 1 };
   private uWaveEdge = { value: 0 };
+  private uColorOnShared = { value: 1.0 };
 
-  private colorActive = false;
+  private colorActive = true;
   private colorAnimating = false;
   private colorWaveStart = 0;
-  private colorWaveMaxR = 2.0;
+  private colorWaveMaxR = 2.5;
 
   private layoutMetrics: WorldLayoutMetrics = {
+    aboutCenterX: 400,
     aboutCenterY: 1350,
+    workStartX: 600,
     workTopY: 1850,
     workShiftX: 2400,
+    contactCenterX: 3300,
     contactCenterY: 2700,
   };
 
@@ -201,6 +239,7 @@ export class V2Engine {
   constructor(canvas: HTMLCanvasElement, opts: V2EngineOptions) {
     this.canvas = canvas;
     this.opts = opts;
+    this.uMotionShared.value = opts.reducedMotion ? 0 : 1;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -235,10 +274,10 @@ export class V2Engine {
       uniforms: {
         tScene: { value: this.rt.texture },
         uRes: this.uResShared,
-        uPx: { value: 1 },
-        uTime: { value: 0 },
+        uPx: this.uPxShared,
+        uTime: this.uTimeShared,
         uExposure: { value: 0 },
-        uMotion: { value: opts.reducedMotion ? 0 : 1 },
+        uMotion: this.uMotionShared,
         uMode: { value: 0 },
         uVelVec: { value: new THREE.Vector2(0, 0) },
         uLampC: { value: new THREE.Vector2(0.5, 0.52) },
@@ -272,16 +311,11 @@ export class V2Engine {
     this.opts.onPhaseChange(next);
   }
 
-  /**
-   * Launch an expanding radial circle from exact screen click coordinates (clientX, clientY)
-   * toggling smoothly between pure Monochrome (0) and refined Analog Color Mode (1).
-   */
   triggerColorWave(clientX: number, clientY: number, nextColor: boolean) {
     const ux = clamp01(clientX / Math.max(1, this.viewW));
-    const uy = clamp01(1 - clientY / Math.max(1, this.viewH)); // WebGL origin bottom-left
+    const uy = clamp01(1 - clientY / Math.max(1, this.viewH));
     const aspect = this.viewW / Math.max(1, this.viewH);
 
-    // Compute exact distance to the farthest screen corner in aspect-corrected UV space
     const corners: [number, number][] = [
       [0, 0],
       [1, 0],
@@ -295,6 +329,7 @@ export class V2Engine {
     }
 
     this.colorActive = nextColor;
+    this.uColorOnShared.value = nextColor ? 1.0 : 0.0;
     this.uColorOrigin.value.set(ux, uy);
     this.colorWaveMaxR = maxR + 0.12;
 
@@ -355,6 +390,7 @@ export class V2Engine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
 
     this.atlas = buildStripAtlas(this.opts.frames, frameImgs, maxTex, maxAniso);
+    this.asciiTex = buildAsciiAtlasTexture();
 
     this.worldTex = new THREE.Texture(worldImg);
     this.worldTex.wrapS = THREE.MirroredRepeatWrapping;
@@ -417,6 +453,7 @@ export class V2Engine {
         uLeader: { value: new THREE.Vector3(0, 0, 0) },
         uLit: { value: 0.0 },
         uTime: { value: 0 },
+        uColorOn: this.uColorOnShared,
       },
       side: THREE.DoubleSide,
       transparent: true,
@@ -438,15 +475,15 @@ export class V2Engine {
     this.worldScene.clear();
     this.placedLayers.clear();
 
-    const baseW = 1400;
-    const baseH = 1260;
+    const baseW = 2200;
+    const baseH = 1800;
     const baseGeo = new THREE.PlaneGeometry(baseW, baseH, 1, 1);
     this.worldMat = new THREE.ShaderMaterial({
       vertexShader: worldVert,
       fragmentShader: worldFrag,
       uniforms: {
         tWorld: { value: this.worldTex },
-        uTile: { value: new THREE.Vector2(3.6, 3.6) },
+        uTile: { value: new THREE.Vector2(5.4, 4.8) },
         uRes: this.uResShared,
         uColorOrigin: this.uColorOrigin,
         uColorRadius: this.uColorRadius,
@@ -457,11 +494,11 @@ export class V2Engine {
       depthTest: false,
     });
     this.worldPlane = new THREE.Mesh(baseGeo, this.worldMat);
-    this.worldPlane.position.set(220, -220, 0);
+    this.worldPlane.position.set(360, -280, 0);
     this.worldPlane.renderOrder = 0;
     this.worldScene.add(this.worldPlane);
 
-    // Individual photographic darkroom layers with bespoke, balanced analog color-mode grades
+    // Curated 8 darkroom collage elements with ASCII-magic shader pockets & lively zero-orange color grades
     const layerConfig: Record<
       WorldLayerId,
       {
@@ -477,47 +514,35 @@ export class V2Engine {
       }
     > = {
       heroEclipse: {
-        z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 2.2, shiftY: 1.3, order: 1,
+        z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 1.6, shiftY: 1.0, order: 1,
         shadow: 0x0b1228, mid: 0x182a58, hi: 0x304f92,
       },
       heroMoon: {
-        z: 0.4, opacity: 0.88, boost: 1.06, shiftX: -2.8, shiftY: -1.6, order: 2,
+        z: 0.4, opacity: 0.88, boost: 1.06, shiftX: -2.0, shiftY: -1.2, order: 2,
         shadow: 0x4b6a9e, mid: 0x9ec0ec, hi: 0xf0f6ff,
       },
       heroFern: {
-        z: 0.6, opacity: 0.82, boost: 1.0, shiftX: 3.4, shiftY: 1.9, order: 3,
+        z: 0.6, opacity: 0.82, boost: 1.0, shiftX: 2.4, shiftY: 1.4, order: 3,
         shadow: 0x144a32, mid: 0x36b572, hi: 0xa4f4c2,
       },
       aboutTornStrip: {
-        z: 0.2, opacity: 0.42, boost: 0.96, shiftX: -1.8, shiftY: -1.0, order: 4,
-        shadow: 0x2a344c, mid: 0x8ea0c0, hi: 0xebf1fa,
-      },
-      aboutReeds: {
-        z: 0.5, opacity: 0.50, boost: 1.0, shiftX: 2.6, shiftY: 1.4, order: 5,
-        shadow: 0x1b4652, mid: 0x4eb89a, hi: 0xbef5e0,
+        z: 0.2, opacity: 0.46, boost: 1.0, shiftX: -1.5, shiftY: 0.8, order: 4,
+        shadow: 0x141d3c, mid: 0x3e5494, hi: 0x9cb4e8,
       },
       aboutLeafPlate: {
-        z: 0.3, opacity: 0.58, boost: 1.0, shiftX: -2.2, shiftY: 1.1, order: 6,
-        shadow: 0x481628, mid: 0xd44e78, hi: 0xfac2d4,
+        z: 0.3, opacity: 0.44, boost: 1.0, shiftX: -1.7, shiftY: -0.9, order: 5,
+        shadow: 0x261d3e, mid: 0x7c5ca8, hi: 0xd8c6f2,
       },
-      workShards: {
-        z: 0.3, opacity: 0.56, boost: 1.02, shiftX: 2.4, shiftY: 1.3, order: 7,
-        shadow: 0x143058, mid: 0x48acec, hi: 0xd4f2ff,
-      },
-      workPrism: {
-        z: 0.3, opacity: 0.56, boost: 1.02, shiftX: -2.5, shiftY: -1.2, order: 8,
-        shadow: 0x4a1632, mid: 0xe0548c, hi: 0xffc4dc,
-      },
-      workMoire: {
-        z: 0.3, opacity: 0.52, boost: 1.0, shiftX: 2.2, shiftY: -1.1, order: 9,
-        shadow: 0x1a265c, mid: 0x5c7ef0, hi: 0xccdaff,
+      workBlossom: {
+        z: 0.3, opacity: 0.56, boost: 1.04, shiftX: 1.8, shiftY: 1.0, order: 6,
+        shadow: 0x162b58, mid: 0x529ae8, hi: 0xdcf0ff,
       },
       workMoth: {
-        z: 0.3, opacity: 0.62, boost: 1.02, shiftX: -2.4, shiftY: 1.2, order: 10,
-        shadow: 0x183852, mid: 0x4cc2e0, hi: 0xcff6ff,
+        z: 0.3, opacity: 0.60, boost: 1.02, shiftX: -1.8, shiftY: 1.0, order: 7,
+        shadow: 0x481632, mid: 0xd8568e, hi: 0xffc6de,
       },
       contactOpOrb: {
-        z: 0.3, opacity: 0.30, boost: 1.0, shiftX: 2.2, shiftY: 1.2, order: 11,
+        z: 0.3, opacity: 0.30, boost: 1.0, shiftX: 1.6, shiftY: 0.9, order: 8,
         shadow: 0x262458, mid: 0x8088e6, hi: 0xd8dcff,
       },
     };
@@ -536,12 +561,18 @@ export class V2Engine {
         fragmentShader: layerFrag,
         uniforms: {
           tLayer: { value: tex },
+          tAscii: { value: this.asciiTex },
+          uAsciiCount: { value: ASCII_GLYPHS.length },
           uOpacity: { value: cfg.opacity },
           uBoost: { value: cfg.boost },
           uShadowColor: { value: new THREE.Color(cfg.shadow) },
           uMidColor: { value: new THREE.Color(cfg.mid) },
           uHighlightColor: { value: new THREE.Color(cfg.hi) },
           uRes: this.uResShared,
+          uPx: this.uPxShared,
+          uTime: this.uTimeShared,
+          uMotion: this.uMotionShared,
+          uPointerUv: this.uPointerUvShared,
           uColorOrigin: this.uColorOrigin,
           uColorRadius: this.uColorRadius,
           uColorFrom: this.uColorFrom,
@@ -629,7 +660,7 @@ export class V2Engine {
 
     const u = Math.min(visW, visH);
 
-    // 1) HERO
+    // 1) HERO (origin 0, 0)
     place('heroEclipse', -visW * (narrow ? 0.08 : 0.09), visH * (narrow ? 0.02 : 0.03), u * (narrow ? 0.88 : 0.82));
     place('heroMoon', -visW * (narrow ? 0.25 : 0.24), -visH * (narrow ? 0.18 : 0.19), u * (narrow ? 0.68 : 0.64));
     place('heroFern', -visW * (narrow ? 0.14 : 0.15), -visH * (narrow ? 0.08 : 0.07), u * (narrow ? 0.82 : 0.78));
@@ -644,26 +675,31 @@ export class V2Engine {
       this.titleMesh.position.set(tx, ty, 1.0);
     }
 
-    // 2) ABOUT
+    // 2) ABOUT (anchored cleanly along the diagonal scroll path — torn strip & botanical leaf plate, zero grass!)
+    const aboutX = this.layoutMetrics.aboutCenterX / PX_PER_UNIT;
     const aboutY = -this.layoutMetrics.aboutCenterY / PX_PER_UNIT;
-    place('aboutTornStrip', -visW * (narrow ? 0.36 : 0.40), aboutY, visH * 0.78);
-    place('aboutReeds', -visW * (narrow ? 0.24 : 0.32), aboutY - visH * 0.05, visH * 0.54);
-    place('aboutLeafPlate', visW * (narrow ? 0.38 : 0.37), aboutY + visH * 0.02, visH * 0.64);
+    place('aboutTornStrip', aboutX - visW * (narrow ? 0.36 : 0.43), aboutY + visH * 0.06, visH * 0.48);
+    place('aboutLeafPlate', aboutX + visW * (narrow ? 0.36 : 0.42), aboutY + visH * 0.06, visH * 0.46);
 
-    // 3) SELECTED WORK HORIZONTAL LIGHT TABLE
+    // 3) SELECTED WORK HORIZONTAL LIGHT TABLE (optical blossom dial + moth, zero shattered glass!)
+    const workStartX = this.layoutMetrics.workStartX / PX_PER_UNIT;
     const workY = -this.layoutMetrics.workTopY / PX_PER_UNIT;
     const wSpan = Math.max(visW * 1.4, this.layoutMetrics.workShiftX / PX_PER_UNIT);
-    place('workShards', wSpan * 0.08, workY + visH * 0.22, visH * 0.80);
-    place('workPrism', wSpan * 0.38, workY - visH * 0.16, visH * 0.78);
-    place('workMoire', wSpan * 0.64, workY + visH * 0.22, visH * 0.72);
-    place('workMoth', wSpan * 0.96, workY + visH * 0.30, visH * 0.38);
+    place(
+      'workBlossom',
+      narrow ? workStartX - visW * 0.18 : workStartX + wSpan * 0.05,
+      workY + visH * (narrow ? 0.28 : 0.24),
+      visH * (narrow ? 0.54 : 0.66),
+    );
+    place('workMoth', workStartX + wSpan * 0.94, workY + visH * 0.30, visH * 0.38);
 
-    // 4) CONTACT
-    const contactX = this.layoutMetrics.workShiftX / PX_PER_UNIT;
+    // 4) CONTACT (anchored cleanly along the continuing diagonal exit!)
+    const contactX = this.layoutMetrics.contactCenterX / PX_PER_UNIT;
     const contactY = -this.layoutMetrics.contactCenterY / PX_PER_UNIT;
-    place('contactOpOrb', contactX - visW * (narrow ? 0.30 : 0.35), contactY - visH * 0.14, u * 0.64);
+    place('contactOpOrb', contactX - visW * (narrow ? 0.30 : 0.34), contactY - visH * 0.14, u * 0.62);
   }
 
+  /** Capture Hero in its default active Color Mode so reel -> live has zero color flash! */
   private captureHeroFrame() {
     if (!this.worldPlane) return;
     const visW = this.viewW / PX_PER_UNIT;
@@ -683,13 +719,9 @@ export class V2Engine {
     this.heroCaptureCam.position.set(0, 0, 20);
     this.heroCaptureCam.updateProjectionMatrix();
 
-    // Always capture Hero reel frame in pure rest monochrome
-    const prevFrom = this.uColorFrom.value;
-    const prevTo = this.uColorTo.value;
-    const prevR = this.uColorRadius.value;
-    this.uColorFrom.value = 0;
-    this.uColorTo.value = 0;
-    this.uColorRadius.value = 0;
+    // Match active Color Mode on Cell 0 with static rest pose
+    const prevMotion = this.uMotionShared.value;
+    this.uMotionShared.value = 0;
 
     for (const layer of this.placedLayers.values()) {
       layer.mesh.position.set(layer.baseX, layer.baseY, layer.z);
@@ -701,9 +733,7 @@ export class V2Engine {
     this.renderer.render(this.worldScene, this.heroCaptureCam);
     this.renderer.setRenderTarget(null);
 
-    this.uColorFrom.value = prevFrom;
-    this.uColorTo.value = prevTo;
-    this.uColorRadius.value = prevR;
+    this.uMotionShared.value = prevMotion;
   }
 
   private computeReelDistances() {
@@ -747,12 +777,16 @@ export class V2Engine {
     this.holdShown = performance.now() / 1000;
     this.camPxX = 0;
     this.camPxY = 0;
-    this.colorActive = false;
+    this.colorActive = true;
     this.colorAnimating = false;
-    this.uColorFrom.value = 0;
-    this.uColorTo.value = 0;
-    this.uColorRadius.value = 0;
+    this.uColorFrom.value = 1;
+    this.uColorTo.value = 1;
+    this.uColorRadius.value = 4.0;
     this.uWaveEdge.value = 0;
+    this.uColorOnShared.value = 1.0;
+    if (this.canister) {
+      this.canister.leaderUniforms.uColorOn.value = 1.0;
+    }
     this.captureHeroFrame();
     this.setPhase('hold');
     this.opts.onHold(0);
@@ -792,7 +826,7 @@ export class V2Engine {
     this.rt.setSize(rtW, rtH);
 
     this.uResShared.value.set(rtW, rtH);
-    this.compositeMat.uniforms.uPx.value = this.dpr;
+    this.uPxShared.value = this.dpr;
 
     this.canCam.aspect = w / h;
     this.canCam.updateProjectionMatrix();
@@ -812,10 +846,14 @@ export class V2Engine {
     const dt = Math.min(0.05, Math.max(0.001, now - this.last));
     this.last = now;
 
-    this.compositeMat.uniforms.uTime.value = now;
+    this.uTimeShared.value = now;
 
     const k = 1 - Math.exp(-dt * 4.5);
     this.pointerSmooth.lerp(this.pointerIn ? this.pointer : ZERO_V2, k);
+    this.uPointerUvShared.value.set(
+      this.pointerSmooth.x * 0.5 + 0.5,
+      this.pointerSmooth.y * 0.5 + 0.5,
+    );
 
     if (this.phase === 'loading') {
       this.renderer.setRenderTarget(null);
@@ -1019,12 +1057,10 @@ export class V2Engine {
     if (!this.worldPlane) return;
     const reduced = this.opts.reducedMotion;
 
-    // Advance expanding radial color-mode circle smoothly over COLOR_WAVE_DURATION (0.92s)
     if (this.colorAnimating) {
       const t = clamp01((now - this.colorWaveStart) / COLOR_WAVE_DURATION);
       const eased = easeInOutCubic(t);
       this.uColorRadius.value = eased * this.colorWaveMaxR;
-      // Soft glowing wavefront peaks mid-travel and vanishes cleanly at completion
       this.uWaveEdge.value = Math.sin(t * Math.PI);
       if (t >= 1) {
         this.colorAnimating = false;
@@ -1066,6 +1102,7 @@ export class V2Engine {
     this.resizeObserver.disconnect();
     this.canister?.dispose();
     this.atlas?.dispose();
+    this.asciiTex?.dispose();
     this.reelStrip?.geometry.dispose();
     this.reelMat?.dispose();
     this.worldTex?.dispose();

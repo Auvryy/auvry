@@ -26,32 +26,14 @@ export interface ProjectItem {
   video?: string;
 }
 
-export type TechIconId =
-  | 'typescript'
-  | 'react'
-  | 'laravel'
-  | 'sveltekit'
-  | 'flutter'
-  | 'rust'
-  | 'threejs'
-  | 'postgresql'
-  | 'docker';
-
-export interface TechItem {
-  id: TechIconId;
-  label: string;
-}
-
+/** Curated 8-element darkroom collage (zero grass/reeds, zero shattered glass). */
 export type WorldLayerId =
   | 'heroEclipse'
   | 'heroMoon'
   | 'heroFern'
   | 'aboutTornStrip'
-  | 'aboutReeds'
   | 'aboutLeafPlate'
-  | 'workShards'
-  | 'workPrism'
-  | 'workMoire'
+  | 'workBlossom'
   | 'workMoth'
   | 'contactOpOrb';
 
@@ -60,11 +42,8 @@ export const worldLayerAssets: Record<WorldLayerId, string> = {
   heroMoon: asset('layers/hero-moon.webp'),
   heroFern: asset('layers/hero-fern.webp'),
   aboutTornStrip: asset('layers/about-torn-strip.webp'),
-  aboutReeds: asset('layers/about-reeds.webp'),
   aboutLeafPlate: asset('layers/about-leaf-plate.webp'),
-  workShards: asset('layers/work-shards.webp'),
-  workPrism: asset('layers/work-prism.webp'),
-  workMoire: asset('layers/work-moire.webp'),
+  workBlossom: asset('layers/work-blossom.webp'),
   workMoth: asset('layers/work-moth.webp'),
   contactOpOrb: asset('layers/contact-op-orb.webp'),
 };
@@ -72,6 +51,7 @@ export const worldLayerAssets: Record<WorldLayerId, string> = {
 export const site = {
   author: 'Andy Sarne',
   name: 'Auvry',
+  avatar: asset('author-avatar.jpg'),
   github: 'https://github.com/Auvryy',
   linkedin: 'https://linkedin.com/in/andy-sarne',
   email: 'mailto:sarneandy6@gmail.com',
@@ -86,7 +66,6 @@ export const site = {
   },
 };
 
-// Ordered in playback sequence: frame-01 exits the canister first, frame-10 leads into Hero ("Andy Sarne").
 export const flashFrames: FlashFrame[] = [
   { id: 'frame-01', word: 'STILL', src: asset('frames/frame-01.jpg'), align: 'right', yFrac: 0.78 },
   { id: 'frame-02', word: 'LIGHT', src: asset('frames/frame-02.jpg'), align: 'center', yFrac: 0.17 },
@@ -101,18 +80,6 @@ export const flashFrames: FlashFrame[] = [
 ];
 
 export const worldAsset = asset('frames/world-canvas.jpg');
-
-export const techStack: TechItem[] = [
-  { id: 'typescript', label: 'TypeScript' },
-  { id: 'react', label: 'React' },
-  { id: 'laravel', label: 'Laravel' },
-  { id: 'sveltekit', label: 'SvelteKit' },
-  { id: 'flutter', label: 'Flutter' },
-  { id: 'rust', label: 'Rust' },
-  { id: 'threejs', label: 'Three.js' },
-  { id: 'postgresql', label: 'PostgreSQL' },
-  { id: 'docker', label: 'Docker' },
-];
 
 export const projects: ProjectItem[] = [
   {
