@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCanister, type Canister } from './canister';
+import { AlterCorridor, type CorridorLayerSource } from './corridor';
 import {
   compositeFrag,
   fullscreenVert,
@@ -178,6 +179,11 @@ export class V2Engine {
   private titleMesh: THREE.Mesh | null = null;
   private titleMat: THREE.ShaderMaterial | null = null;
   private placedLayers = new Map<WorldLayerId, PlacedLayer>();
+  private corridor = new AlterCorridor();
+  private alterActive = false;
+  private alterT = 0;
+  private alterFrom = 0;
+  private alterStart = 0;
 
   // Shared uniforms across world, layers, title, and composite — Color Mode ON by default!
   private uResShared = { value: new THREE.Vector2(1, 1) };
@@ -608,6 +614,40 @@ export class V2Engine {
       });
     }
 
+    // Build 3D Perspective Depth-Corridor ("Alter" mode) reusing the exact loaded layer textures
+    if (this.asciiTex) {
+      const corridorSources: CorridorLayerSource[] = [];
+      for (const [id, layer] of this.placedLayers.entries()) {
+        const cfg = layerConfig[id];
+        corridorSources.push({
+          id,
+          tex: layer.tex,
+          imgAspect: layer.imgAspect,
+          shadow: cfg.shadow,
+          mid: cfg.mid,
+          hi: cfg.hi,
+        });
+      }
+      this.corridor.build(
+        corridorSources,
+        this.asciiTex,
+        ASCII_GLYPHS.length,
+        {
+          uRes: this.uResShared,
+          uPx: this.uPxShared,
+          uTime: this.uTimeShared,
+          uMotion: this.uMotionShared,
+          uPointerUv: this.uPointerUvShared,
+          uColorOrigin: this.uColorOrigin,
+          uColorRadius: this.uColorRadius,
+          uColorFrom: this.uColorFrom,
+          uColorTo: this.uColorTo,
+        },
+        this.opts.author,
+      );
+      this.corridor.resize(this.viewW / Math.max(1, this.viewH));
+    }
+
     this.titleMat = new THREE.ShaderMaterial({
       vertexShader: worldVert,
       fragmentShader: titlePlateFrag,
@@ -770,6 +810,25 @@ export class V2Engine {
     if (ndc) this.pointer.set(ndc.x, ndc.y);
   }
 
+  setAlterMode(on: boolean) {
+    if (this.alterActive === on) return;
+    this.alterActive = on;
+    this.alterFrom = this.alterT;
+    this.alterStart = performance.now() / 1000;
+    if (this.opts.reducedMotion) {
+      this.alterT = on ? 1 : 0;
+    }
+  }
+
+  getAlterMode(): boolean {
+    return this.alterActive;
+  }
+
+  tryClickCorridorWord(clientX: number, clientY: number): boolean {
+    if (!this.alterActive && this.alterT < 0.5) return false;
+    return this.corridor.tryClickWord(clientX, clientY, this.viewW, this.viewH);
+  }
+
   skipIntro() {
     if (this.phase !== 'live') {
       this.enterLive(true);
@@ -782,6 +841,8 @@ export class V2Engine {
     this.holdShown = performance.now() / 1000;
     this.camPxX = 0;
     this.camPxY = 0;
+    this.alterActive = false;
+    this.alterT = 0;
     this.colorActive = true;
     this.colorAnimating = false;
     this.uColorFrom.value = 1;
@@ -808,6 +869,8 @@ export class V2Engine {
   private enterLive(skipped = false) {
     this.camPxX = 0;
     this.camPxY = 0;
+    this.alterActive = false;
+    this.alterT = 0;
     this.setPhase('live');
     if (!skipped) {
       this.opts.sound.click(1.0, 0, 0);
@@ -838,6 +901,8 @@ export class V2Engine {
 
     this.reelCam.aspect = w / h;
     this.reelCam.updateProjectionMatrix();
+
+    this.corridor.resize(w / h);
 
     this.computeReelDistances();
     this.layoutWorldElements();
@@ -877,7 +942,7 @@ export class V2Engine {
       return;
     }
 
-    this.renderLiveWorld(now);
+    this.renderLiveWorld(now, dt);
   }
 
   private renderCanister(now: number, dt: number) {
@@ -1058,7 +1123,7 @@ export class V2Engine {
     this.renderer.render(this.compositeScene, this.quadCam);
   }
 
-  private renderLiveWorld(now: number) {
+  private renderLiveWorld(now: number, dt: number) {
     if (!this.worldPlane) return;
     const reduced = this.opts.reducedMotion;
 
@@ -1075,23 +1140,43 @@ export class V2Engine {
       }
     }
 
-    this.worldCam.position.set(this.camPxX / PX_PER_UNIT, -this.camPxY / PX_PER_UNIT, 20);
-    this.worldCam.updateProjectionMatrix();
-
-    const px = reduced ? 0 : this.pointerSmooth.x;
-    const py = reduced ? 0 : this.pointerSmooth.y;
-    for (const layer of this.placedLayers.values()) {
-      layer.mesh.position.set(
-        layer.baseX + px * layer.shiftX,
-        layer.baseY + py * layer.shiftY,
-        layer.z,
-      );
+    // Smooth wall-clock morph (~0.72s) between flat 2D Hero print (0) and 3D depth corridor (1)
+    const alterTarget = this.alterActive ? 1 : 0;
+    if (reduced) {
+      this.alterT = alterTarget;
+    } else if (this.alterT !== alterTarget) {
+      const p = clamp01((now - this.alterStart) / 0.72);
+      this.alterT = THREE.MathUtils.lerp(this.alterFrom, alterTarget, easeInOutCubic(p));
+      if (p >= 1) this.alterT = alterTarget;
     }
+    const alterE = this.alterT;
 
     this.renderer.setRenderTarget(this.rt);
     this.renderer.setClearColor(0x0a0a0c, 1);
     this.renderer.clear();
-    this.renderer.render(this.worldScene, this.worldCam);
+
+    if (alterE < 0.998) {
+      this.worldCam.zoom = 1 + alterE * 0.24;
+      this.worldCam.position.set(this.camPxX / PX_PER_UNIT, -this.camPxY / PX_PER_UNIT, 20);
+      this.worldCam.updateProjectionMatrix();
+
+      const px = reduced ? 0 : this.pointerSmooth.x;
+      const py = reduced ? 0 : this.pointerSmooth.y;
+      for (const layer of this.placedLayers.values()) {
+        layer.mesh.position.set(
+          layer.baseX + px * layer.shiftX,
+          layer.baseY + py * layer.shiftY,
+          layer.z,
+        );
+      }
+
+      this.renderer.render(this.worldScene, this.worldCam);
+    }
+
+    if (alterE > 0.002) {
+      this.corridor.update(dt, now, alterE, this.pointerSmooth, reduced);
+      this.renderer.render(this.corridor.scene, this.corridor.cam);
+    }
 
     const cu = this.compositeMat.uniforms;
     cu.uMode.value = 2;
@@ -1114,6 +1199,7 @@ export class V2Engine {
     this.titleTex?.dispose();
     this.titleMesh?.geometry.dispose();
     this.titleMat?.dispose();
+    this.corridor.dispose();
     for (const layer of this.placedLayers.values()) {
       layer.mesh.geometry.dispose();
       layer.mat.dispose();

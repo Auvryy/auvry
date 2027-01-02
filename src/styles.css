@@ -200,7 +200,8 @@ a:focus-visible {
 }
 
 .v2-app.has-lightbox .v2-topbar,
-.v2-app.has-lightbox .v2-bottom-hud {
+.v2-app.has-lightbox .v2-bottom-hud,
+.v2-app.has-lightbox .v2-alter-hud {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -384,7 +385,78 @@ a:focus-visible {
   text-transform: uppercase;
   color: rgba(232, 232, 228, 0.85);
   text-shadow: 0 1px 10px rgba(10, 10, 12, 0.85);
+  transition: opacity 260ms ease;
+}
+
+.v2-app.is-alter .v2-scroll-cue {
+  opacity: 0.36 !important;
+}
+
+/* Minimal Unboxed Hero "Alter" 3D Perspective Toggle */
+.v2-alter-hud {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(10px, 2.4vh, 22px);
+  transform: translateX(-50%);
+  z-index: 28;
   transition: opacity 220ms ease;
+}
+
+.v2-alter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 72px;
+  min-height: 44px;
+  padding-inline: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(232, 232, 228, 0.84);
+  text-shadow: 0 1px 12px rgba(10, 10, 12, 0.9);
+  transition: color 220ms ease;
+}
+
+.v2-alter-btn__mark {
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  transform: rotate(45deg) scale(0.95);
+  transition:
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 240ms ease,
+    border-color 240ms ease;
+}
+
+.v2-alter-btn:hover,
+.v2-alter-btn.is-active {
+  color: var(--highlight);
+}
+
+.v2-alter-btn:hover .v2-alter-btn__mark {
+  transform: rotate(135deg) scale(1.08);
+}
+
+.v2-alter-btn.is-active {
+  text-decoration: underline;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1px;
+}
+
+.v2-alter-btn.is-active .v2-alter-btn__mark {
+  background-color: currentColor;
+  transform: rotate(225deg) scale(1.05);
+}
+
+.v2-app.is-color .v2-alter-btn.is-active {
+  text-decoration-color: rgba(132, 180, 242, 0.92);
+}
+
+.v2-app.is-color .v2-alter-btn.is-active .v2-alter-btn__mark {
+  border-color: #84B4F2;
+  background-color: #84B4F2;
 }
 
 /* ==========================================================================
@@ -1210,6 +1282,9 @@ a:focus-visible {
   .v2-mobile-nav {
     display: flex;
     gap: clamp(16px, 6vw, 32px);
+  }
+  .v2-alter-hud {
+    bottom: 62px;
   }
   .v2-about-grid {
     grid-template-columns: minmax(0, 1fr);

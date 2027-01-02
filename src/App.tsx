@@ -38,6 +38,7 @@ export default function App() {
   const phaseRef = useRef<EnginePhase>('loading');
   const lightboxOpenRef = useRef<boolean>(false);
   const colorModeRef = useRef<boolean>(true);
+  const alterModeRef = useRef<boolean>(false);
 
   // Smooth scroll refs (shared between wheel damper, nav jumps, and rAF strip damper)
   const wheelTargetYRef = useRef<number>(0);
@@ -53,12 +54,14 @@ export default function App() {
   const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
   const [colorMode, setColorMode] = useState(true);
+  const [alterMode, setAlterMode] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [certIdx, setCertIdx] = useState<number | null>(null);
 
   phaseRef.current = phase;
   lightboxOpenRef.current = lightboxIdx !== null || certIdx !== null;
   colorModeRef.current = colorMode;
+  alterModeRef.current = alterMode;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -125,12 +128,19 @@ export default function App() {
         replay: () => void;
         phase: () => EnginePhase;
         colorMode: () => boolean;
+        alterMode: () => boolean;
+        setAlter: (on: boolean) => void;
       };
     }).__auvryV2 = {
       skip: () => engine.skipIntro(),
       replay: () => engine.replay(),
       phase: () => phaseRef.current,
       colorMode: () => colorModeRef.current,
+      alterMode: () => alterModeRef.current,
+      setAlter: (on: boolean) => {
+        engine.setAlterMode(on);
+        setAlterMode(on);
+      },
     };
 
     return () => {
@@ -268,6 +278,14 @@ export default function App() {
 
       const cx = e.clientX;
       const cy = e.clientY;
+
+      // In Alter 3D perspective mode, clicking a passing word dissolves it into ASCII shimmer!
+      if (alterModeRef.current && engineRef.current?.tryClickCorridorWord(cx, cy)) {
+        void soundRef.current?.unlock();
+        soundRef.current?.click(0.46, 0, 1);
+        return;
+      }
+
       const nextColor = !colorModeRef.current;
 
       // Compute exact per-element wave arrival delay so project frames & acetate bloom right as the GPU ring crosses them!
@@ -432,6 +450,10 @@ export default function App() {
         const next = y > 40;
         return prev === next ? prev : next;
       });
+      if (alterModeRef.current && y > window.innerHeight * 0.22) {
+        engineRef.current?.setAlterMode(false);
+        setAlterMode(false);
+      }
 
       const runwayTop = runway?.offsetTop ?? window.innerHeight * 2;
       const maxShift = maxShiftXRef.current;
@@ -512,6 +534,10 @@ export default function App() {
   const scrollToSection = useCallback((zone: ActiveZone) => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     soundRef.current?.click(0.45, 0, 1);
+    if (zone !== 'hero' && alterModeRef.current) {
+      engineRef.current?.setAlterMode(false);
+      setAlterMode(false);
+    }
 
     let targetY = 0;
     if (zone !== 'hero') {
@@ -570,10 +596,23 @@ export default function App() {
     engineRef.current?.skipIntro();
   }, []);
 
+  const toggleAlter = useCallback(() => {
+    const next = !alterModeRef.current;
+    void soundRef.current?.unlock();
+    soundRef.current?.click(next ? 0.62 : 0.48, 0, next ? 0 : 1);
+    if (next && window.scrollY > 8) {
+      wheelActiveRef.current = false;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    engineRef.current?.setAlterMode(next);
+    setAlterMode(next);
+  }, []);
+
   const handleReplay = useCallback(() => {
     void soundRef.current?.unlock();
     setLightboxIdx(null);
     setCertIdx(null);
+    setAlterMode(false);
     setColorMode(true);
     wheelActiveRef.current = false;
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -630,7 +669,11 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || lightboxOpenRef.current) return;
-      if (e.key === 'Escape' && phase !== 'live' && phase !== 'loading') {
+      if (e.key === 'Escape' && phase === 'live' && alterModeRef.current) {
+        e.preventDefault();
+        engineRef.current?.setAlterMode(false);
+        setAlterMode(false);
+      } else if (e.key === 'Escape' && phase !== 'live' && phase !== 'loading') {
         e.preventDefault();
         handleSkip();
       } else if (e.key === 'm' || e.key === 'M') {
@@ -657,7 +700,7 @@ export default function App() {
     <div
       ref={appRef}
       style={acetateStyle}
-      className={`v2-app phase-${phase}${isLightboxOpen ? ' has-lightbox' : ''}${colorMode ? ' is-color' : ''}`}
+      className={`v2-app phase-${phase}${isLightboxOpen ? ' has-lightbox' : ''}${colorMode ? ' is-color' : ''}${alterMode ? ' is-alter' : ''}`}
     >
       <canvas ref={canvasRef} className="v2-canvas" aria-hidden="true" />
 
@@ -964,6 +1007,21 @@ export default function App() {
               </div>
             </section>
           </main>
+
+          {activeZone === 'hero' && (
+            <div className="v2-alter-hud" aria-hidden={isLightboxOpen}>
+              <button
+                type="button"
+                className={`v2-alter-btn${alterMode ? ' is-active' : ''}`}
+                onClick={toggleAlter}
+                aria-pressed={alterMode}
+                tabIndex={isLightboxOpen ? -1 : 0}
+              >
+                <span className="v2-alter-btn__mark" aria-hidden="true" />
+                <span>Alter</span>
+              </button>
+            </div>
+          )}
 
           <div className="v2-bottom-hud" aria-hidden={isLightboxOpen}>
             <div className="v2-progress-rail" aria-hidden="true">

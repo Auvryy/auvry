@@ -485,3 +485,254 @@ export const compositeFrag = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }
 `;
+
+export const corridorVert = /* glsl */ `
+  varying vec2 vUv;
+  varying float vWorldZ;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldZ = wp.z;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+/** Distant vanishing-point corridor void & soft twilight/mono horizon fog */
+export const corridorHorizonFrag = /* glsl */ `
+  uniform vec2 uRes;
+  uniform float uTime;
+  uniform float uMasterAlpha;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
+  varying vec2 vUv;
+
+  ${glslCommon}
+
+  void main() {
+    if (uMasterAlpha < 0.004) discard;
+    vec2 p = vUv - 0.5;
+    float d = length(p * vec2(1.35, 1.0));
+    float horizon = exp(-d * d * 5.2);
+    float core = exp(-d * d * 24.0);
+    float breath = 0.94 + 0.06 * sin(uTime * 0.55);
+
+    vec3 monoBg = vec3(0.036, 0.038, 0.044)
+      + vec3(0.088, 0.092, 0.102) * horizon * breath
+      + vec3(0.065, 0.068, 0.074) * core;
+
+    vec3 colorBg = vec3(0.042, 0.056, 0.106)
+      + vec3(0.112, 0.168, 0.304) * horizon * breath
+      + vec3(0.115, 0.185, 0.330) * core;
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    vec3 col = mix(monoBg, colorBg, cf);
+    gl_FragColor = vec4(col, uMasterAlpha);
+  }
+`;
+
+/** Minimal architectural depth floor & ceiling plane (whisper-faint receding lines + forward pulse) */
+export const corridorPlaneFrag = /* glsl */ `
+  uniform vec2 uRes;
+  uniform float uTime;
+  uniform float uMotion;
+  uniform float uMasterAlpha;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
+  varying vec2 vUv;
+  varying float vWorldZ;
+
+  ${glslCommon}
+
+  void main() {
+    if (uMasterAlpha < 0.004) discard;
+
+    // Distance falloff: soft fade at far vanishing point and near camera
+    float farFade = smoothstep(-240.0, -70.0, vWorldZ);
+    float nearFade = 1.0 - smoothstep(-8.0, 14.0, vWorldZ);
+    float depthFade = farFade * nearFade;
+    if (depthFade < 0.005) discard;
+
+    // Whisper-fine receding hairline architectural guides (delicate darkroom perspective, zero thick beams)
+    float xDist = abs(vUv.x - 0.5) * 2.0;
+    float rail1 = exp(-pow((xDist - 0.16) / 0.0024, 2.0)) * 0.34;
+    float rail2 = exp(-pow((xDist - 0.44) / 0.0026, 2.0)) * 0.22;
+    float rail3 = exp(-pow((xDist - 0.74) / 0.0030, 2.0)) * 0.14;
+
+    // Slow forward-gliding depth cross-ticks moving toward the viewer
+    float zScroll = vWorldZ - uTime * 22.0 * uMotion;
+    float tickDist = abs(fract(zScroll / 38.0) - 0.5) * 2.0;
+    float crossLine = exp(-pow(tickDist / 0.010, 2.0)) * 0.16 * smoothstep(0.92, 0.14, xDist);
+
+    float line = clamp(rail1 + rail2 + rail3 + crossLine, 0.0, 1.0);
+    float centerGlow = exp(-xDist * xDist * 4.2) * 0.045;
+    float alpha = (line * 0.34 + centerGlow) * depthFade * uMasterAlpha;
+    if (alpha < 0.004) discard;
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    vec3 monoCol = vec3(0.56, 0.58, 0.62);
+    vec3 colorCol = vec3(0.46, 0.68, 0.96);
+    vec3 col = mix(monoCol, colorCol, cf);
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+/** 3D Z-depth floating darkroom artwork plate with atmospheric depth fog & ASCII magic */
+export const corridorSpriteFrag = /* glsl */ `
+  uniform sampler2D tLayer;
+  uniform sampler2D tAscii;
+  uniform float uAsciiCount;
+  uniform float uOpacity;
+  uniform float uMasterAlpha;
+  uniform vec3 uShadowColor;
+  uniform vec3 uMidColor;
+  uniform vec3 uHighlightColor;
+  uniform vec2 uRes;
+  uniform float uPx;
+  uniform float uTime;
+  uniform float uMotion;
+  uniform vec2 uPointerUv;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
+  varying vec2 vUv;
+  varying float vWorldZ;
+
+  ${glslCommon}
+
+  void main() {
+    if (uMasterAlpha < 0.004) discard;
+    vec4 tex = texture2D(tLayer, vUv);
+
+    float farFade = smoothstep(-230.0, -135.0, vWorldZ);
+    float nearFade = 1.0 - smoothstep(2.0, 18.0, vWorldZ);
+    float a = tex.a * uOpacity * farFade * nearFade * uMasterAlpha;
+    if (a < 0.004) discard;
+
+    float lum = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
+    vec3 col = mix(vec3(lum), tex.rgb, 0.05);
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    if (cf > 0.001) {
+      vec3 cCol = mix(uShadowColor, uMidColor, smoothstep(0.06, 0.52, lum));
+      cCol = mix(cCol, uHighlightColor, smoothstep(0.50, 0.92, lum));
+      col = mix(col, max(cCol, vec3(0.042, 0.052, 0.088)), cf);
+    }
+
+    // Distance atmospheric mist blending distant plates softly into the corridor void
+    float mistAmt = 1.0 - smoothstep(-210.0, -55.0, vWorldZ);
+    vec3 mistCol = mix(vec3(0.055, 0.058, 0.065), vec3(0.085, 0.125, 0.235), cf);
+    col = mix(col, mistCol, mistAmt * 0.58);
+
+    // Living organic ASCII shimmer on approaching planes
+    if (uMotion > 0.5 && tex.a > 0.16) {
+      float cellPx = 10.5 * max(uPx, 1.0);
+      vec2 gridCoord = gl_FragCoord.xy / cellPx;
+      vec2 cellId = floor(gridCoord);
+      vec2 cellUv = fract(gridCoord);
+      vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+      float asp = uRes.x / max(uRes.y, 1.0);
+
+      float driftField = vnoise(gridCoord * 0.11 + vec2(uTime * 0.20, -uTime * 0.15)) * 0.65
+                       + vnoise(gridCoord * 0.24 - vec2(uTime * 0.13, uTime * 0.18)) * 0.35;
+      float pDist = length((suv - uPointerUv) * vec2(asp, 1.0));
+      float cursorBoost = exp(-pDist * pDist * 14.0) * 0.44;
+      float patchMask = smoothstep(0.52, 0.72, driftField + cursorBoost);
+
+      if (patchMask > 0.01) {
+        float tick = floor(uTime * 7.0 + hash12(cellId) * 6.0);
+        float jitter = (hash12(cellId + vec2(tick * 13.7, tick * 29.3)) - 0.5) * 4.5;
+        float glyphIdx = clamp(floor(lum * (uAsciiCount - 1.0) + jitter), 1.0, uAsciiCount - 1.0);
+        vec2 auv = vec2((glyphIdx + clamp(cellUv.x, 0.04, 0.96)) / uAsciiCount, clamp(cellUv.y, 0.04, 0.96));
+        float glyphInk = texture2D(tAscii, auv).a;
+
+        vec3 glyphCol = mix(col * 1.45 + vec3(0.24, 0.26, 0.30), uHighlightColor * 1.12, cf * 0.62);
+        col = mix(col, glyphCol, glyphInk * patchMask * 0.85);
+      }
+    }
+
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+/** 3D Z-depth drifting whisper-word coming from afar toward the viewer (click-to-dissolve into ASCII!) */
+export const corridorWordFrag = /* glsl */ `
+  uniform sampler2D tWord;
+  uniform sampler2D tAscii;
+  uniform float uAsciiCount;
+  uniform float uMasterAlpha;
+  uniform float uDissolve;
+  uniform float uAccent;
+  uniform vec2 uRes;
+  uniform float uPx;
+  uniform float uTime;
+  uniform float uMotion;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
+  varying vec2 vUv;
+  varying float vWorldZ;
+
+  ${glslCommon}
+
+  void main() {
+    if (uMasterAlpha < 0.004 || uDissolve > 0.99) discard;
+
+    // Slight vertical scatter & dissolve breakup when clicked
+    vec2 sampleUv = vUv;
+    if (uDissolve > 0.001) {
+      float n = vnoise(vUv * 18.0 + uTime * 3.0) - 0.5;
+      sampleUv.x += n * uDissolve * 0.08;
+      sampleUv.y -= uDissolve * 0.14;
+    }
+
+    vec4 tex = texture2D(tWord, clamp(sampleUv, vec2(0.0), vec2(1.0)));
+
+    float farFade = smoothstep(-225.0, -115.0, vWorldZ);
+    float nearFade = 1.0 - smoothstep(2.0, 16.0, vWorldZ);
+    float dissolveFade = 1.0 - smoothstep(0.18, 0.98, uDissolve);
+    float a = tex.a * farFade * nearFade * dissolveFade * uMasterAlpha;
+    if (a < 0.004) discard;
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    vec3 monoInk = mix(vec3(0.76, 0.78, 0.80), vec3(0.95, 0.95, 0.93), smoothstep(-140.0, -20.0, vWorldZ));
+    vec3 colorInk = mix(
+      vec3(0.62, 0.76, 0.96),
+      mix(vec3(0.92, 0.96, 1.0), vec3(0.68, 0.94, 0.86), uAccent),
+      smoothstep(-140.0, -20.0, vWorldZ)
+    );
+    vec3 col = mix(monoInk, colorInk, cf);
+
+    // Subtle organic ASCII pulse on edges + bright ASCII burst while dissolving on click
+    if (uMotion > 0.5 && uAsciiCount > 1.0) {
+      float cellPx = 9.5 * max(uPx, 1.0);
+      vec2 gridCoord = gl_FragCoord.xy / cellPx;
+      vec2 cellId = floor(gridCoord);
+      vec2 cellUv = fract(gridCoord);
+      float drift = vnoise(gridCoord * 0.16 + vec2(uTime * 0.28, -uTime * 0.18));
+      float asciiMask = max(smoothstep(0.62, 0.80, drift) * 0.55, smoothstep(0.02, 0.42, uDissolve));
+
+      if (asciiMask > 0.02) {
+        float tick = floor(uTime * 9.0 + hash12(cellId) * 7.0);
+        float glyphIdx = clamp(floor(hash12(cellId + vec2(tick * 19.1, tick * 7.3)) * (uAsciiCount - 1.0)) + 1.0, 1.0, uAsciiCount - 1.0);
+        vec2 auv = vec2((glyphIdx + clamp(cellUv.x, 0.04, 0.96)) / uAsciiCount, clamp(cellUv.y, 0.04, 0.96));
+        float glyphInk = texture2D(tAscii, auv).a;
+        vec3 flashCol = mix(vec3(1.0), vec3(0.76, 0.92, 1.0), cf);
+        col = mix(col, flashCol * 1.15, glyphInk * asciiMask * 0.85);
+      }
+    }
+
+    // Distance haze pulls far words softly into twilight mist
+    float mist = 1.0 - smoothstep(-210.0, -48.0, vWorldZ);
+    vec3 mistCol = mix(vec3(0.16, 0.17, 0.19), vec3(0.24, 0.34, 0.54), cf);
+    col = mix(col, mistCol, mist * 0.48);
+
+    gl_FragColor = vec4(col, a);
+  }
+`;
