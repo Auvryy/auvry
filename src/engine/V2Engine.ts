@@ -478,47 +478,47 @@ export class V2Engine {
     > = {
       heroEclipse: {
         z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 2.2, shiftY: 1.3, order: 1,
-        shadow: 0x0c1829, mid: 0x162d48, hi: 0x264b6e,
+        shadow: 0x0b1228, mid: 0x182a58, hi: 0x304f92,
       },
       heroMoon: {
-        z: 0.4, opacity: 0.88, boost: 1.05, shiftX: -2.8, shiftY: -1.6, order: 2,
-        shadow: 0x4c3742, mid: 0xb88ea0, hi: 0xead8e0,
+        z: 0.4, opacity: 0.88, boost: 1.06, shiftX: -2.8, shiftY: -1.6, order: 2,
+        shadow: 0x4b6a9e, mid: 0x9ec0ec, hi: 0xf0f6ff,
       },
       heroFern: {
-        z: 0.6, opacity: 0.82, boost: 0.96, shiftX: 3.4, shiftY: 1.9, order: 3,
-        shadow: 0x183d2b, mid: 0x4ea874, hi: 0xb8ecc6,
+        z: 0.6, opacity: 0.82, boost: 1.0, shiftX: 3.4, shiftY: 1.9, order: 3,
+        shadow: 0x144a32, mid: 0x36b572, hi: 0xa4f4c2,
       },
       aboutTornStrip: {
-        z: 0.2, opacity: 0.42, boost: 0.90, shiftX: -1.8, shiftY: -1.0, order: 4,
-        shadow: 0x22302c, mid: 0x7a968c, hi: 0xd6e4dc,
+        z: 0.2, opacity: 0.42, boost: 0.96, shiftX: -1.8, shiftY: -1.0, order: 4,
+        shadow: 0x2a344c, mid: 0x8ea0c0, hi: 0xebf1fa,
       },
       aboutReeds: {
-        z: 0.5, opacity: 0.50, boost: 0.94, shiftX: 2.6, shiftY: 1.4, order: 5,
-        shadow: 0x183a2c, mid: 0x56a678, hi: 0xbde8ca,
+        z: 0.5, opacity: 0.50, boost: 1.0, shiftX: 2.6, shiftY: 1.4, order: 5,
+        shadow: 0x1b4652, mid: 0x4eb89a, hi: 0xbef5e0,
       },
       aboutLeafPlate: {
-        z: 0.3, opacity: 0.58, boost: 0.94, shiftX: -2.2, shiftY: 1.1, order: 6,
-        shadow: 0x3a2632, mid: 0xa6788c, hi: 0xe2ccd6,
+        z: 0.3, opacity: 0.58, boost: 1.0, shiftX: -2.2, shiftY: 1.1, order: 6,
+        shadow: 0x481628, mid: 0xd44e78, hi: 0xfac2d4,
       },
       workShards: {
-        z: 0.3, opacity: 0.56, boost: 0.96, shiftX: 2.4, shiftY: 1.3, order: 7,
-        shadow: 0x142c3e, mid: 0x5caad4, hi: 0xd0eef9,
+        z: 0.3, opacity: 0.56, boost: 1.02, shiftX: 2.4, shiftY: 1.3, order: 7,
+        shadow: 0x143058, mid: 0x48acec, hi: 0xd4f2ff,
       },
       workPrism: {
-        z: 0.3, opacity: 0.56, boost: 0.96, shiftX: -2.5, shiftY: -1.2, order: 8,
-        shadow: 0x3c1e2a, mid: 0xb86882, hi: 0xecc2d0,
+        z: 0.3, opacity: 0.56, boost: 1.02, shiftX: -2.5, shiftY: -1.2, order: 8,
+        shadow: 0x4a1632, mid: 0xe0548c, hi: 0xffc4dc,
       },
       workMoire: {
-        z: 0.3, opacity: 0.52, boost: 0.94, shiftX: 2.2, shiftY: -1.1, order: 9,
-        shadow: 0x1e243e, mid: 0x687cb8, hi: 0xc6d2f0,
+        z: 0.3, opacity: 0.52, boost: 1.0, shiftX: 2.2, shiftY: -1.1, order: 9,
+        shadow: 0x1a265c, mid: 0x5c7ef0, hi: 0xccdaff,
       },
       workMoth: {
-        z: 0.3, opacity: 0.62, boost: 0.96, shiftX: -2.4, shiftY: 1.2, order: 10,
-        shadow: 0x163632, mid: 0x54a898, hi: 0xc4eee4,
+        z: 0.3, opacity: 0.62, boost: 1.02, shiftX: -2.4, shiftY: 1.2, order: 10,
+        shadow: 0x183852, mid: 0x4cc2e0, hi: 0xcff6ff,
       },
       contactOpOrb: {
-        z: 0.3, opacity: 0.26, boost: 0.90, shiftX: 2.2, shiftY: 1.2, order: 11,
-        shadow: 0x183238, mid: 0x5ca4a8, hi: 0xc4e8ea,
+        z: 0.3, opacity: 0.30, boost: 1.0, shiftX: 2.2, shiftY: 1.2, order: 11,
+        shadow: 0x262458, mid: 0x8088e6, hi: 0xd8dcff,
       },
     };
 

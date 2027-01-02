@@ -107,24 +107,24 @@ a:focus-visible {
 }
 
 .v2-app.is-color {
-  --ink: #E6F0F2;
-  --highlight: #F2FAFC;
-  --muted: #A9BEC4;
-  --hairline: rgba(154, 206, 218, 0.24);
+  --ink: #EBF0F8;
+  --highlight: #F6F9FF;
+  --muted: #B0BDD2;
+  --hairline: rgba(154, 188, 240, 0.26);
 }
 
 .v2-app.is-color .v2-progress-fill {
-  background: #8AC8D4;
+  background: #84B4F2;
 }
 
 .v2-app.is-color .v2-link.is-current,
 .v2-app.is-color .v2-link:hover:not(:disabled) {
-  color: #F2FAFC;
-  text-decoration-color: rgba(138, 200, 212, 0.85);
+  color: #F6F9FF;
+  text-decoration-color: rgba(132, 180, 242, 0.9);
 }
 
 .v2-app.is-color .v2-stack__item svg {
-  color: #8AC8D4;
+  color: #84B4F2;
 }
 
 .v2-app.phase-live {
@@ -565,8 +565,8 @@ a:focus-visible {
 
 .v2-app.is-color .v2-strip-tape,
 .v2-app.is-color .v2-film {
-  border-top-color: rgba(138, 200, 212, 0.24);
-  border-bottom-color: rgba(138, 200, 212, 0.2);
+  border-top-color: rgba(132, 180, 242, 0.26);
+  border-bottom-color: rgba(132, 180, 242, 0.22);
 }
 
 .v2-strip-rail {
@@ -720,11 +720,11 @@ a:focus-visible {
 }
 
 .v2-app.is-color .v2-plate__img {
-  filter: grayscale(0%) saturate(1.12) contrast(1.04) brightness(0.98);
+  filter: grayscale(0%) saturate(1.18) contrast(1.05) brightness(1);
 }
 
 .v2-app.is-color .v2-lightbox__img {
-  filter: grayscale(0%) saturate(1.1) contrast(1.04);
+  filter: grayscale(0%) saturate(1.14) contrast(1.05);
 }
 
 .v2-plate__img--contain {

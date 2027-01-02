@@ -194,15 +194,15 @@ export const worldFrag = /* glsl */ `
     float tooth = vnoise(wuv * vec2(1200.0, 1080.0)) - 0.5;
     mono = max(mono + tooth * 0.012, vec3(0.036, 0.037, 0.044));
 
-    // Refined cool twilight-botanical color grade (deep indigo-teal shadows + mineral sage/ice highlights, ZERO orange)
+    // Clean deep twilight navy-slate base in Color Mode (ZERO green, ZERO orange!)
     float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
     if (cf > 0.001) {
       float drift = vnoise(wuv * 2.2);
-      vec3 shadowTint = mix(vec3(0.044, 0.072, 0.104), vec3(0.048, 0.088, 0.086), drift);
-      vec3 midTint = mix(vec3(0.11, 0.20, 0.25), vec3(0.13, 0.23, 0.20), smoothstep(0.32, 0.72, drift));
-      vec3 hiTint = vec3(0.76, 0.88, 0.92);
+      vec3 shadowTint = mix(vec3(0.052, 0.068, 0.118), vec3(0.072, 0.084, 0.142), drift);
+      vec3 midTint = mix(vec3(0.115, 0.148, 0.235), vec3(0.165, 0.155, 0.255), smoothstep(0.32, 0.72, drift));
+      vec3 hiTint = vec3(0.76, 0.84, 0.96);
       vec3 graded = mix(shadowTint, midTint, smoothstep(0.04, 0.24, lum));
-      graded = mix(graded, hiTint * (0.55 + lum * 0.65), smoothstep(0.24, 0.78, lum));
+      graded = mix(graded, hiTint * (0.58 + lum * 0.58), smoothstep(0.24, 0.78, lum));
       graded += tooth * 0.014;
       mono = mix(mono, graded, cf);
     }
@@ -240,11 +240,11 @@ export const layerFrag = /* glsl */ `
 
     float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
     if (cf > 0.001) {
-      vec3 cCol = mix(uShadowColor, uMidColor, smoothstep(0.04, 0.48, lum));
-      cCol = mix(cCol, uHighlightColor, smoothstep(0.45, 0.92, lum));
-      // Preserve photographic tonal shading while bringing rich balanced analog color
-      cCol = cCol * mix(0.68, 1.12, lum) * uBoost + tooth * 0.014;
-      mono = mix(mono, max(cCol, vec3(0.038, 0.046, 0.056)), cf);
+      vec3 cCol = mix(uShadowColor, uMidColor, smoothstep(0.06, 0.52, lum));
+      cCol = mix(cCol, uHighlightColor, smoothstep(0.50, 0.92, lum));
+      cCol = cCol * mix(0.88, 1.12, lum) * uBoost + tooth * 0.014;
+      mono = mix(mono, max(cCol, vec3(0.042, 0.050, 0.082)), cf);
+      a = mix(a, min(1.0, a * 1.18), cf);
     }
 
     gl_FragColor = vec4(mono, a);
@@ -340,8 +340,8 @@ export const compositeFrag = /* glsl */ `
         vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
         float dist = length((suv - uColorOrigin) * vec2(aspect, 1.0));
         float ring = exp(-pow((dist - uColorRadius) / 0.024, 2.0)) * uWaveEdge;
-        vec3 ringTint = mix(vec3(0.84, 0.87, 0.92), vec3(0.66, 0.88, 0.95), uColorTo);
-        col += ringTint * ring * 0.14;
+        vec3 ringTint = mix(vec3(0.84, 0.87, 0.92), vec3(0.68, 0.82, 0.98), uColorTo);
+        col += ringTint * ring * 0.16;
       }
     }
 
@@ -358,9 +358,9 @@ export const compositeFrag = /* glsl */ `
       col += halationTint * max(hSum - 0.62, 0.0) * 0.14;
     }
 
-    // Preserve natural analog color saturation when inside the color wave!
+    // Preserve lively natural color saturation inside the color wave
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    vec3 film = mix(vec3(l), col, mix(0.10, 0.96, cf));
+    vec3 film = mix(vec3(l), col, mix(0.10, 1.08, cf));
     film = film / (film + 0.085) * 0.94 + 0.022;
     col = mix(col, film, 0.14);
 
