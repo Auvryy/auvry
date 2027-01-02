@@ -273,6 +273,8 @@ export class V2Engine {
       depthWrite: false,
       uniforms: {
         tScene: { value: this.rt.texture },
+        tAscii: { value: null },
+        uAsciiCount: { value: 0 },
         uRes: this.uResShared,
         uPx: this.uPxShared,
         uTime: this.uTimeShared,
@@ -281,6 +283,7 @@ export class V2Engine {
         uMode: { value: 0 },
         uVelVec: { value: new THREE.Vector2(0, 0) },
         uLampC: { value: new THREE.Vector2(0.5, 0.52) },
+        uPointerUv: this.uPointerUvShared,
         uColorOrigin: this.uColorOrigin,
         uColorRadius: this.uColorRadius,
         uColorFrom: this.uColorFrom,
@@ -391,6 +394,8 @@ export class V2Engine {
 
     this.atlas = buildStripAtlas(this.opts.frames, frameImgs, maxTex, maxAniso);
     this.asciiTex = buildAsciiAtlasTexture();
+    this.compositeMat.uniforms.tAscii.value = this.asciiTex;
+    this.compositeMat.uniforms.uAsciiCount.value = ASCII_GLYPHS.length;
 
     this.worldTex = new THREE.Texture(worldImg);
     this.worldTex.wrapS = THREE.MirroredRepeatWrapping;

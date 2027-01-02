@@ -124,7 +124,7 @@ export const projects: ProjectItem[] = [
     stack: ['Laravel', 'React', 'TypeScript', 'Inertia.js', 'Flutter'],
     repo: 'https://github.com/Auvryy/BagooPH',
     blogUrl: 'https://blogs.auvry.me/stories/bagooph-marketplace/',
-    public: false,
+    public: true,
     image: asset('projects/bagoo.webp'),
   },
   {
@@ -139,7 +139,7 @@ export const projects: ProjectItem[] = [
     stack: ['SvelteKit', 'PostgreSQL', 'Drizzle', 'Leaflet', 'Docker'],
     repo: 'https://github.com/Auvryy/surios-ai',
     blogUrl: 'https://blogs.auvry.me/stories/surios-road-hazards/',
-    public: false,
+    public: true,
     image: asset('projects/surios.webp'),
   },
   {
@@ -154,7 +154,7 @@ export const projects: ProjectItem[] = [
     stack: ['Next.js', 'React', 'TypeScript', 'Three.js', 'Tailwind CSS'],
     repo: 'https://github.com/Auvryy/zeezty',
     blogUrl: 'https://blogs.auvry.me/stories/zeezty-drink-shop/',
-    public: false,
+    public: true,
     image: asset('projects/zeezty.webp'),
   },
   {
@@ -169,7 +169,7 @@ export const projects: ProjectItem[] = [
     stack: ['TypeScript', 'Rust', 'Bubblewrap', 'Landlock'],
     repo: 'https://github.com/Auvryy/snarx',
     blogUrl: 'https://blogs.auvry.me/stories/snarx-mcp-sandbox/',
-    public: false,
+    public: true,
     image: asset('projects/snarx.webp'),
   },
   {
@@ -183,7 +183,7 @@ export const projects: ProjectItem[] = [
     stack: ['Rust', 'ratatui', 'crossterm', 'tokio'],
     repo: 'https://github.com/Auvryy/xagy',
     blogUrl: 'https://blogs.auvry.me/stories/xagy-terminal-ui/',
-    public: false,
+    public: true,
     image: asset('projects/xagy.webp'),
     video: asset('projects/xagy.mp4'),
   },

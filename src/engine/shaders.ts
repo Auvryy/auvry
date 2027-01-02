@@ -341,6 +341,8 @@ export const titlePlateFrag = /* glsl */ `
 
 export const compositeFrag = /* glsl */ `
   uniform sampler2D tScene;
+  uniform sampler2D tAscii;
+  uniform float uAsciiCount;
   uniform vec2 uRes;
   uniform float uPx;
   uniform float uTime;
@@ -349,6 +351,7 @@ export const compositeFrag = /* glsl */ `
   uniform float uMode;       // 0 = canister / thread, 1 = running reel, 2 = live continuous canvas
   uniform vec2 uVelVec;
   uniform vec2 uLampC;
+  uniform vec2 uPointerUv;
   uniform vec2 uColorOrigin;
   uniform float uColorRadius;
   uniform float uColorFrom;
@@ -395,6 +398,32 @@ export const compositeFrag = /* glsl */ `
       vec3 haloCol = mix(vec3(0.032, 0.033, 0.038), vec3(0.046, 0.062, 0.114), cf);
       bg += lampCol * lamp;
       bg += haloCol * wideHalo;
+
+      // Subtle living ASCII magic shimmer drifting behind the 3D canister in the intro stage
+      if (uMode < 0.5 && uMotion > 0.5 && uAsciiCount > 1.0) {
+        float cellPx = 12.0 * max(uPx, 1.0);
+        vec2 gridCoord = gl_FragCoord.xy / cellPx;
+        vec2 cellId = floor(gridCoord);
+        vec2 cellUv = fract(gridCoord);
+        vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+
+        float driftField = vnoise(gridCoord * 0.095 + vec2(uTime * 0.18, -uTime * 0.13)) * 0.62
+                         + vnoise(gridCoord * 0.21 - vec2(uTime * 0.12, uTime * 0.16)) * 0.38;
+        float pDist = length((suv - uPointerUv) * vec2(aspect, 1.0));
+        float cursorBoost = exp(-pDist * pDist * 11.0) * 0.42;
+        float ambientHalo = smoothstep(0.08, 0.85, wideHalo * 0.85 + lamp * 0.45);
+        float patchMask = smoothstep(0.48, 0.72, driftField + cursorBoost) * mix(0.35, 1.0, ambientHalo);
+
+        if (patchMask > 0.01) {
+          float gTick = floor(uTime * 6.5 + hash12(cellId) * 6.0);
+          float h = hash12(cellId + vec2(gTick * 17.3, gTick * 31.1));
+          float glyphIdx = clamp(floor(mix(1.0, uAsciiCount - 1.0, h * (0.55 + lamp * 0.45))), 1.0, uAsciiCount - 1.0);
+          vec2 auv = vec2((glyphIdx + clamp(cellUv.x, 0.04, 0.96)) / uAsciiCount, clamp(cellUv.y, 0.04, 0.96));
+          float glyphInk = texture2D(tAscii, auv).a;
+          vec3 glyphCol = mix(vec3(0.42, 0.45, 0.50), vec3(0.48, 0.68, 0.98), cf);
+          bg = mix(bg, bg + glyphCol * 0.24, glyphInk * patchMask);
+        }
+      }
     }
 
     vec3 col = s.rgb + bg * (1.0 - s.a);

@@ -441,17 +441,17 @@ a:focus-visible {
 /* About, Portrait & Stack */
 .v2-about-grid {
   width: 100%;
-  max-width: 1040px;
+  max-width: 1000px;
   margin-inline: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.38fr) minmax(200px, 264px);
-  gap: clamp(28px, 4.5vw, 64px);
+  grid-template-columns: minmax(0, 1.45fr) auto;
+  gap: clamp(28px, 5vw, 68px);
   align-items: center;
 }
 
 .v2-about {
   width: 100%;
-  max-width: 680px;
+  max-width: 620px;
   display: flex;
   flex-direction: column;
   gap: clamp(16px, 2.4vh, 24px);
@@ -459,12 +459,14 @@ a:focus-visible {
 
 .v2-about-portrait {
   margin: 0;
-  width: 100%;
-  aspect-ratio: 4 / 5;
+  width: clamp(188px, 20vw, 236px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
   overflow: hidden;
   border: 1px solid var(--hairline);
   background: #101420;
-  box-shadow: 0 4px 16px rgba(10, 10, 12, 0.24);
+  box-shadow: 0 4px 18px rgba(10, 10, 12, 0.24);
+  justify-self: center;
   transition: border-color 480ms ease var(--wave-delay, 0ms);
 }
 
@@ -494,13 +496,13 @@ a:focus-visible {
 .v2-stack {
   list-style: none;
   margin: 0;
-  padding: 22px 0 0;
+  padding: 20px 0 0;
   border-top: 1px solid var(--hairline);
   display: grid;
-  grid-template-columns: repeat(9, max-content);
-  justify-content: space-between;
+  grid-template-columns: repeat(9, 32px);
+  justify-content: start;
   align-items: center;
-  gap: 20px 14px;
+  gap: 14px 16px;
 }
 
 .v2-stack__item {
@@ -1069,16 +1071,17 @@ a:focus-visible {
   }
   .v2-about-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+    gap: 22px;
   }
   .v2-about-portrait {
-    max-width: 168px;
+    width: 136px;
+    justify-self: start;
     order: -1;
   }
   .v2-stack {
-    grid-template-columns: repeat(6, max-content);
-    justify-content: space-between;
-    gap: 16px 10px;
+    grid-template-columns: repeat(6, 32px);
+    justify-content: start;
+    gap: 12px 14px;
   }
   .v2-tech-logo {
     width: 22px;
