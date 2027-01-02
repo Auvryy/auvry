@@ -5,6 +5,7 @@ import {
   site,
   techStack,
   worldAsset,
+  worldLayerAssets,
   type ProjectItem,
 } from './content';
 import { Sound } from './engine/sound';
@@ -23,8 +24,11 @@ export default function App() {
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const scrollCueRef = useRef<HTMLSpanElement | null>(null);
   const aboutRef = useRef<HTMLElement | null>(null);
-  const workRef = useRef<HTMLElement | null>(null);
+  const workRunwayRef = useRef<HTMLElement | null>(null);
+  const stripViewportRef = useRef<HTMLDivElement | null>(null);
+  const stripTrackRef = useRef<HTMLDivElement | null>(null);
   const contactRef = useRef<HTMLElement | null>(null);
+  const maxShiftXRef = useRef<number>(0);
   const holdDownAtRef = useRef<number>(0);
   const phaseRef = useRef<EnginePhase>('loading');
   const lightboxOpenRef = useRef<boolean>(false);
@@ -35,21 +39,12 @@ export default function App() {
   const [holdingUi, setHoldingUi] = useState(false);
   const [nudgeHold, setNudgeHold] = useState(false);
   const [activeZone, setActiveZone] = useState<ActiveZone>('hero');
+  const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   phaseRef.current = phase;
   lightboxOpenRef.current = lightboxIdx !== null;
-
-  const handleScrollProgress = useCallback((p: number) => {
-    if (progressFillRef.current) {
-      progressFillRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
-    }
-    if (scrollCueRef.current) {
-      const fade = Math.max(0, 1 - Math.max(0, (p - 0.02) / 0.10));
-      scrollCueRef.current.style.opacity = fade.toFixed(3);
-    }
-  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -65,6 +60,7 @@ export default function App() {
       reducedMotion,
       frames: flashFrames,
       worldUrl: worldAsset,
+      layerUrls: worldLayerAssets,
       author: site.author,
       sound,
       onProgress: (fraction) => setLoadPct(Math.round(fraction * 100)),
@@ -81,7 +77,6 @@ export default function App() {
       onHold: (p) => {
         holdBarRef.current?.style.setProperty('--hold', p.toFixed(3));
       },
-      onScrollProgress: handleScrollProgress,
     });
     engineRef.current = engine;
     engine.start();
@@ -124,7 +119,7 @@ export default function App() {
       engineRef.current = null;
       soundRef.current = null;
     };
-  }, [handleScrollProgress]);
+  }, []);
 
   // Hold interaction during canister phase
   useEffect(() => {
@@ -206,36 +201,114 @@ export default function App() {
     };
   }, [phase]);
 
-  // Native vertical scroll drives the strictly downward subtle-diagonal camera path & active nav state
+  // Exact 1:1 scroll lock: Down (Hero -> About) -> Sticky Sideways 35mm Film Strip -> Down (Contact)
   useEffect(() => {
     if (phase !== 'live') {
-      engineRef.current?.setTargetProgress(0);
+      engineRef.current?.setCameraPixels(0, 0);
       return;
     }
 
+    const measureAndSync = () => {
+      const runway = workRunwayRef.current;
+      const vp = stripViewportRef.current;
+      const track = stripTrackRef.current;
+      const about = aboutRef.current;
+      const contact = contactRef.current;
+
+      if (runway && vp && track) {
+        const maxShift = Math.max(0, track.scrollWidth - vp.clientWidth);
+        maxShiftXRef.current = maxShift;
+        runway.style.height = `${Math.round(window.innerHeight + maxShift)}px`;
+      }
+
+      if (about && runway && contact) {
+        const workTopY = runway.offsetTop;
+        const aboutCenterY = about.offsetTop + about.offsetHeight * 0.5 - window.innerHeight * 0.5;
+        const contactCenterY =
+          workTopY + (contact.offsetTop - (workTopY + maxShiftXRef.current)) + contact.offsetHeight * 0.5 - window.innerHeight * 0.5;
+        engineRef.current?.setLayoutMetrics({
+          aboutCenterY,
+          workTopY,
+          workShiftX: maxShiftXRef.current,
+          contactCenterY,
+        });
+      }
+
+      syncScroll();
+    };
+
     const syncScroll = () => {
+      const runway = workRunwayRef.current;
+      const track = stripTrackRef.current;
+      const about = aboutRef.current;
+      const contact = contactRef.current;
+
+      const y = window.scrollY;
       const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      const p = Math.max(0, Math.min(1, window.scrollY / maxScroll));
-      engineRef.current?.setTargetProgress(p);
-      setIsScrolled(window.scrollY > 40);
+      const p = Math.max(0, Math.min(1, y / maxScroll));
 
-      const probe = window.scrollY + window.innerHeight * 0.42;
-      const contactTop = contactRef.current?.offsetTop ?? Infinity;
-      const workTop = workRef.current?.offsetTop ?? Infinity;
-      const aboutTop = aboutRef.current?.offsetTop ?? Infinity;
+      if (progressFillRef.current) {
+        progressFillRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
+      }
+      if (scrollCueRef.current) {
+        const fade = Math.max(0, 1 - Math.max(0, (p - 0.015) / 0.07));
+        scrollCueRef.current.style.opacity = fade.toFixed(3);
+      }
+      setIsScrolled(y > 40);
 
+      const runwayTop = runway?.offsetTop ?? window.innerHeight * 2;
+      const maxShift = maxShiftXRef.current;
+      const runwayEnd = runwayTop + maxShift;
+
+      let camX = 0;
+      let camY = y;
+      let stripShift = 0;
+
+      if (y <= runwayTop) {
+        stripShift = 0;
+        camX = 0;
+        camY = y;
+      } else if (y < runwayEnd) {
+        stripShift = y - runwayTop;
+        camX = stripShift;
+        camY = runwayTop;
+      } else {
+        stripShift = maxShift;
+        camX = maxShift;
+        camY = runwayTop + (y - runwayEnd);
+      }
+
+      if (track) {
+        track.style.transform = `translate3d(${(-stripShift).toFixed(1)}px, 0, 0)`;
+      }
+      engineRef.current?.setCameraPixels(camX, camY);
+
+      if (maxShift > 1) {
+        const frac = Math.max(0, Math.min(1, stripShift / maxShift));
+        const idx = Math.round(frac * (projects.length - 1));
+        setActiveFrameIdx((prev) => (prev === idx ? prev : idx));
+      }
+
+      const probe = y + window.innerHeight * 0.42;
+      const contactTop = contact?.offsetTop ?? Infinity;
+      const aboutTop = about?.offsetTop ?? Infinity;
       const nextZone: ActiveZone =
-        probe >= contactTop ? 'contact' : probe >= workTop ? 'work' : probe >= aboutTop ? 'about' : 'hero';
+        probe >= contactTop ? 'contact' : probe >= runwayTop ? 'work' : probe >= aboutTop ? 'about' : 'hero';
       setActiveZone((prev) => (prev === nextZone ? prev : nextZone));
     };
 
-    syncScroll();
+    const rafId = requestAnimationFrame(measureAndSync);
     window.addEventListener('scroll', syncScroll, { passive: true });
-    window.addEventListener('resize', syncScroll, { passive: true });
+    window.addEventListener('resize', measureAndSync, { passive: true });
+
+    const ro = new ResizeObserver(measureAndSync);
+    if (stripTrackRef.current) ro.observe(stripTrackRef.current);
 
     return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
       window.removeEventListener('scroll', syncScroll);
-      window.removeEventListener('resize', syncScroll);
+      window.removeEventListener('resize', measureAndSync);
     };
   }, [phase]);
 
@@ -248,9 +321,28 @@ export default function App() {
       return;
     }
     const target =
-      zone === 'about' ? aboutRef.current : zone === 'work' ? workRef.current : contactRef.current;
-    target?.scrollIntoView({ behavior, block: 'start' });
+      zone === 'about'
+        ? aboutRef.current
+        : zone === 'work'
+          ? workRunwayRef.current
+          : contactRef.current;
+    if (target) {
+      window.scrollTo({ top: target.offsetTop, behavior });
+    }
   }, []);
+
+  const stepFilmStrip = useCallback((delta: number) => {
+    const runway = workRunwayRef.current;
+    if (!runway || maxShiftXRef.current <= 0) return;
+    const nextIdx = Math.max(0, Math.min(projects.length - 1, activeFrameIdx + delta));
+    const targetShift = (nextIdx / Math.max(1, projects.length - 1)) * maxShiftXRef.current;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    soundRef.current?.click(0.48, 0, delta > 0 ? 0 : 1);
+    window.scrollTo({
+      top: Math.round(runway.offsetTop + targetShift),
+      behavior: reduced ? 'auto' : 'smooth',
+    });
+  }, [activeFrameIdx]);
 
   const toggleSound = useCallback(async () => {
     const sound = soundRef.current;
@@ -418,10 +510,10 @@ export default function App() {
       {phase === 'live' && (
         <>
           <main className="v2-flow" aria-hidden={isLightboxOpen}>
-            {/* Full-viewport Hero window revealing "Andy Sarne" and interactive eclipse circles */}
+            {/* 1. Full-viewport Hero ("Andy Sarne" + separated eclipse, moon, and fern) */}
             <div className="v2-hero-spacer" aria-hidden="true" />
 
-            {/* About & Stack — physically solid (no weird fade-in/out!), gently offset left */}
+            {/* 2. About & Stack — locked 1:1 to darkroom background (torn strip, reeds, leaf print) */}
             <section ref={aboutRef} id="about" className="v2-section v2-section--about" aria-label="About and stack">
               <div className="v2-about">
                 <h2 className="v2-section-title">About</h2>
@@ -438,42 +530,104 @@ export default function App() {
               </div>
             </section>
 
-            {/* Selected Work — asymmetric editorial 35mm film-tape plates */}
-            <section ref={workRef} id="work" className="v2-section v2-section--work" aria-label="Selected work">
-              <div className="v2-work">
-                <div className="v2-section-head">
+            {/* 3. Selected Work — pins on screen & scrolls SIDEWAYS as one continuous 35mm camera tape */}
+            <section ref={workRunwayRef} id="work" className="v2-work-runway" aria-label="Selected work">
+              <div className="v2-work-sticky">
+                <div className="v2-work-head">
                   <h2 className="v2-section-title">Selected Work</h2>
-                  <span className="v2-mono-quiet">{String(projects.length).padStart(2, '0')} Frames</span>
-                </div>
 
-                <div className="v2-film-grid">
-                  {projects.map((project) => (
+                  <div className="v2-strip-controls">
                     <button
-                      key={project.id}
                       type="button"
-                      className={`v2-plate v2-plate--${project.layout ?? 'half'}`}
-                      onClick={() => openProject(project)}
+                      className="v2-link v2-link--quiet"
+                      onClick={() => stepFilmStrip(-1)}
+                      disabled={activeFrameIdx === 0}
+                      aria-label="Previous project frame"
                       tabIndex={isLightboxOpen ? -1 : 0}
                     >
-                      <FilmFrame code={project.frameCode}>
-                        <img
-                          src={project.image}
-                          alt={`${project.title} screenshot`}
-                          className={`v2-plate__img${project.id === 'snarx' ? ' v2-plate__img--contain' : ''}`}
-                          loading="lazy"
-                        />
-                      </FilmFrame>
-                      <div className="v2-plate__caption">
-                        <span className="v2-plate__title">{project.title}</span>
-                        <span className="v2-plate__note">{project.note}</span>
-                      </div>
+                      ←
                     </button>
-                  ))}
+                    <span className="v2-mono-quiet">
+                      {String(activeFrameIdx + 1).padStart(2, '0')} / {String(projects.length).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      className="v2-link v2-link--quiet"
+                      onClick={() => stepFilmStrip(1)}
+                      disabled={activeFrameIdx === projects.length - 1}
+                      aria-label="Next project frame"
+                      tabIndex={isLightboxOpen ? -1 : 0}
+                    >
+                      →
+                    </button>
+                  </div>
+                </div>
+
+                {/* Continuous unbroken horizontal 35mm camera-tape carousel */}
+                <div ref={stripViewportRef} className="v2-strip-viewport">
+                  <div ref={stripTrackRef} className="v2-strip-track">
+                    <div className="v2-strip-tape">
+                      <div className="v2-strip-rail v2-strip-rail--top" aria-hidden="true">
+                        <div className="v2-film__sprockets" />
+                      </div>
+
+                      <div className="v2-strip-frames">
+                        {projects.map((project) => (
+                          <button
+                            key={project.id}
+                            type="button"
+                            className="v2-strip-cell"
+                            onClick={() => openProject(project)}
+                            tabIndex={isLightboxOpen ? -1 : 0}
+                          >
+                            <div className="v2-strip-cell__meta" aria-hidden="true">
+                              <span>AUVRY 400</span>
+                              <span className="v2-film__ticks" />
+                              <span>{project.frameCode}</span>
+                            </div>
+
+                            <div className="v2-strip-cell__gate">
+                              <img
+                                src={project.image}
+                                alt={`${project.title} screenshot`}
+                                className={`v2-plate__img${project.id === 'snarx' ? ' v2-plate__img--contain' : ''}`}
+                              />
+                            </div>
+
+                            <div className="v2-strip-cell__meta v2-strip-cell__meta--bottom" aria-hidden="true">
+                              <span>{project.frameCode}</span>
+                              <span>MONO · 35MM</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="v2-strip-rail v2-strip-rail--bottom" aria-hidden="true">
+                        <div className="v2-film__sprockets" />
+                      </div>
+                    </div>
+
+                    {/* Uniform captions locked directly under each 35mm frame */}
+                    <div className="v2-strip-captions">
+                      {projects.map((project) => (
+                        <button
+                          key={project.id}
+                          type="button"
+                          className="v2-strip-caption-btn"
+                          onClick={() => openProject(project)}
+                          tabIndex={-1}
+                        >
+                          <span className="v2-plate__title">{project.title}</span>
+                          <span className="v2-plate__note">{project.note}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
 
-            {/* Contact & Clickable Blog Preview */}
+            {/* 4. Contact & Clickable Blog Preview — resumes strictly downward 1:1 after the tape ends */}
             <section ref={contactRef} id="contact" className="v2-section v2-section--contact" aria-label="Contact and journal">
               <div className="v2-contact-grid">
                 <div className="v2-contact">
@@ -544,8 +698,7 @@ export default function App() {
             </section>
           </main>
 
-          {/* Bottom HUD: desktop progress rail + scroll cue; mobile full section nav */}
-          <div className="v2-bottom-hud">
+          <div className="v2-bottom-hud" aria-hidden={isLightboxOpen}>
             <div className="v2-progress-rail" aria-hidden="true">
               <div ref={progressFillRef} className="v2-progress-fill" />
             </div>

@@ -24,7 +24,6 @@ export interface ProjectItem {
   public: boolean;
   image: string;
   video?: string;
-  layout?: 'wide' | 'narrow' | 'half' | 'feature';
 }
 
 export type TechIconId =
@@ -42,6 +41,33 @@ export interface TechItem {
   id: TechIconId;
   label: string;
 }
+
+export type WorldLayerId =
+  | 'heroEclipse'
+  | 'heroMoon'
+  | 'heroFern'
+  | 'aboutTornStrip'
+  | 'aboutReeds'
+  | 'aboutLeafPlate'
+  | 'workShards'
+  | 'workPrism'
+  | 'workMoire'
+  | 'workMoth'
+  | 'contactOpOrb';
+
+export const worldLayerAssets: Record<WorldLayerId, string> = {
+  heroEclipse: asset('layers/hero-eclipse.webp'),
+  heroMoon: asset('layers/hero-moon.webp'),
+  heroFern: asset('layers/hero-fern.webp'),
+  aboutTornStrip: asset('layers/about-torn-strip.webp'),
+  aboutReeds: asset('layers/about-reeds.webp'),
+  aboutLeafPlate: asset('layers/about-leaf-plate.webp'),
+  workShards: asset('layers/work-shards.webp'),
+  workPrism: asset('layers/work-prism.webp'),
+  workMoire: asset('layers/work-moire.webp'),
+  workMoth: asset('layers/work-moth.webp'),
+  contactOpOrb: asset('layers/contact-op-orb.webp'),
+};
 
 export const site = {
   author: 'Andy Sarne',
@@ -104,7 +130,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/formue-design-workbench/',
     public: true,
     image: asset('projects/formue.webp'),
-    layout: 'wide',
   },
   {
     id: 'auvry-admin',
@@ -119,7 +144,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/auvry-admin-workspace/',
     public: false,
     image: asset('projects/auvry-admin.webp'),
-    layout: 'narrow',
   },
   {
     id: 'bagoo',
@@ -135,7 +159,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/bagooph-marketplace/',
     public: false,
     image: asset('projects/bagoo.webp'),
-    layout: 'narrow',
   },
   {
     id: 'surios',
@@ -151,7 +174,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/surios-road-hazards/',
     public: false,
     image: asset('projects/surios.webp'),
-    layout: 'wide',
   },
   {
     id: 'zeezty',
@@ -167,7 +189,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/zeezty-drink-shop/',
     public: false,
     image: asset('projects/zeezty.webp'),
-    layout: 'half',
   },
   {
     id: 'snarx',
@@ -183,7 +204,6 @@ export const projects: ProjectItem[] = [
     blogUrl: 'https://blogs.auvry.me/stories/snarx-mcp-sandbox/',
     public: false,
     image: asset('projects/snarx.webp'),
-    layout: 'half',
   },
   {
     id: 'xagy',
@@ -199,6 +219,5 @@ export const projects: ProjectItem[] = [
     public: false,
     image: asset('projects/xagy.webp'),
     video: asset('projects/xagy.mp4'),
-    layout: 'feature',
   },
 ];
