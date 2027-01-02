@@ -1,109 +1,36 @@
-<div align="center">
+# Auvry — v2
 
-# Auvry
+Personal portfolio of **Andy Sarne** (`Auvry`), built as a monochrome 35mm darkroom reel and continuous downward web canvas.
 
-**The portfolio of Andy Sarne, told as a roll of film and a desk of video tapes.**
+## Highlights
 
-[![Live](https://img.shields.io/badge/Live-portfolio.auvry.me-1b1b1b)](https://portfolio.auvry.me)
-[![CI](https://github.com/Auvryy/auvry/actions/workflows/ci.yml/badge.svg)](https://github.com/Auvryy/auvry/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-c9a56a.svg)](LICENSE)
-![three.js](https://img.shields.io/badge/three.js-r187-1b1b1b)
-![React](https://img.shields.io/badge/React-19-1b1b1b)
-![TypeScript](https://img.shields.io/badge/TypeScript-7-1b1b1b)
+- **Monochrome 3D film canister intro:** Hold to open the canister with shutter-click audio and watch discrete snap-cut frames zoom smoothly from bordered 35mm film into the full-bleed Hero (`Andy Sarne`).
+- **Aspect-locked handoff:** Cell `0` of the film atlas crops an exact `16:9` world aperture matching the live Hero view on desktop and narrow mobile viewports with zero stretching.
+- **Downward subtle-diagonal canvas:** Scrolls strictly downward through a tall monochrome darkroom mural with subtle counter-shifting optical circles driven by pointer movement.
+- **35mm film-tape project plates:** All featured projects are framed inside perforated monochrome acetate borders with subtle muted color that develops richer on hover and lifts into an interactive viewer over the live grainy backdrop.
+- **Contact & journal preview:** Includes direct email, GitHub, LinkedIn, and a clickable preview of [Sarne — Personal Editorial Journal](https://blogs.auvry.me).
 
-<img src="docs/desk.webp" alt="The desk: a rack of labelled video tapes beside a television" width="100%" />
+## Stack
 
-</div>
+- React 19, TypeScript, Vite
+- Three.js & custom GLSL shaders (`stripFrag`, `worldFrag`, `compositeFrag`)
+- Web Audio shutter clicks
+- Self-hosted `Instrument Serif` and `Geist Mono`
 
-## About
-
-Hold to load a 35 mm film cassette, watch every project click past on the roll, and land on a
-lamp-lit desk built in three.js. Each project is a video tape in a rack: touch one and the
-television previews it, click it and the tape goes into the set, the camera follows it into the
-picture, and the project plays as a channel you can scroll through.
-
-<table>
-  <tr>
-    <td><img src="docs/board.webp" alt="The cork board of pinned prints" /></td>
-    <td><img src="docs/channel.webp" alt="A project playing as a channel" /></td>
-  </tr>
-</table>
-
-## Features
-
-- **One continuous camera** from the film roll to the cork board to the desk. No page loads, no fades.
-- **Tapes and channels**: tapes slide out under the pointer; the page lifts out of the television's picture.
-- **A cork board** of prints that come off their pins and up to you.
-- **Notes** to pick up and turn over by hand.
-- **Real sound**: recorded shutter clicks and a quiet music loop. Nothing synthesised.
-- **Custom GLSL**: film grain, halation, gate weave and defocus, with no post-processing library.
-- **Phones too**: tap to preview, tap again to play, swipe to look around. Memory and quality adapt to the device.
-
-## Quick start
+## Local Development
 
 ```bash
-git clone git@github.com:Auvryy/auvry.git
-cd auvry
 npm install
 npm run dev
 ```
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Dev server at `localhost:5173` |
-| `npm run build` | Type-check and build to `dist/` |
-| `npm run preview` | Serve the build |
+## Build & Preview
 
-Add `?debug` to the URL to expose `window.__engine`.
-
-## Project structure
-
-```text
-src/
-  content.ts        every word on the site, and the projects
-  App.tsx           page, input, the channel view
-  engine/
-    Engine.ts       renderer, timeline, camera moves
-    desk.ts         the desk scene: board, tape rack, television, notes
-    world.ts        film strip geometry and frame atlas
-    shaders.ts      film and projection shaders
-    sound.ts        clicks and music
-public/             screenshots, the intro film, sound
+```bash
+npm run build
+npm run preview
 ```
-
-To change the projects, edit `src/content.ts`. A deeper write-up is in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 ## Deployment
 
-Live at **[portfolio.auvry.me](https://portfolio.auvry.me)**.
-
-Every push to `main` is type-checked, built, and automatically deployed to the Azure VM Docker stack by [Deploy to Azure VM](.github/workflows/deploy-vm.yml). [CI](.github/workflows/ci.yml) also validates pull requests.
-
-To self-host with Docker (optionally behind a Cloudflare Tunnel), copy `.env.example` to `.env`, set `CLOUDFLARE_TUNNEL_TOKEN` if using the tunnel service, and start the stack:
-
-```bash
-docker compose up -d --build
-```
-
-To run only the static Nginx container without the tunnel:
-
-```bash
-docker compose up -d --build auvry
-```
-
-When using Cloudflare Tunnel, route your public hostname to `http://auvry:80`. To build under a subpath instead of `/`:
-
-```bash
-BASE_PATH=/auvry/ npm run build
-```
-
-## Credits
-
-- Shutter clicks cut from "Holga shuttersound.ogg" by Doitashimashite, Wikimedia Commons, public domain.
-- Background music generated with ElevenLabs Music. Tracks from the Free plan are for non-commercial use.
-- Fonts: Instrument Serif, Geist Mono and Caveat, via Fontsource.
-
-## License
-
-The code is released under the [MIT License](LICENSE). The project screenshots, the introduction
-film, the music and the written content are © Andy Sarne and are not covered by it.
+Existing Docker (`Dockerfile`, `docker-compose.yml`, `nginx.conf`) and GitHub Actions workflows (`.github/workflows/`) remain ready for automated verification and deployment at `https://portfolio.auvry.me`.
