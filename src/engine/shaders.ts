@@ -1,9 +1,9 @@
-// Unified monochrome 35mm darkroom GLSL pipeline:
-// - stripFrag: single shared shader for canister emerging film AND running film roll
-//              (samples exact GPU-captured Hero texture for Cell 0 -> zero stretch, zero pop!)
-// - worldFrag: clean darkroom emulsion base (zero fake overlay circles!) + fused Hero typography
-// - layerFrag: real photographic darkroom collage depth layers integrated cleanly into the emulsion
-// - compositeFrag: 24fps multi-octave silver-halide grain, gate weave, and cool-silver halation
+// Unified monochrome + radial click-to-color 35mm darkroom GLSL pipeline:
+// - stripFrag: canister emerging film & running film roll (samples live GPU Hero texture for Cell 0)
+// - worldFrag: clean darkroom emulsion base with radial expanding color-mode wave
+// - layerFrag: 11 separated photographic darkroom depth layers, each with its own refined analog color grade
+// - titlePlateFrag: fused Hero typography ("Andy Sarne") warming gently in color mode
+// - compositeFrag: 24fps silver-halide grain, gate weave, subtle wavefront ring, and color/mono film curve
 
 const glslCommon = /* glsl */ `
   float hash12(vec2 p) {
@@ -27,6 +27,15 @@ const glslCommon = /* glsl */ `
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
   }
+
+  // Compute smooth radial color-mode factor (0 = pure monochrome, 1 = refined analog color)
+  float radialColorFactor(vec2 fragCoord, vec2 res, vec2 origin, float radius, float fromVal, float toVal) {
+    vec2 suv = fragCoord / max(res, vec2(1.0));
+    float asp = res.x / max(res.y, 1.0);
+    float d = length((suv - origin) * vec2(asp, 1.0));
+    float inside = 1.0 - smoothstep(radius - 0.065, radius + 0.018, d);
+    return mix(fromVal, toVal, inside);
+  }
 `;
 
 export const fullscreenVert = /* glsl */ `
@@ -49,15 +58,15 @@ export const stripFrag = /* glsl */ `
   uniform sampler2D tAtlas;
   uniform sampler2D tHeroFrame;
   uniform float uUseHeroTex;
-  uniform vec2 uGrid;        // 4, 3
+  uniform vec2 uGrid;
   uniform sampler2D tEdge;
   uniform float uEdgeRows;
   uniform float uEdgeFirst;
-  uniform float uOffset;     // frame centered at vFilm.x = 0
-  uniform float uFrames;     // 11 (0 = Hero, 1..10 = frame-10..frame-01)
-  uniform float uFogFrom;    // frames >= uFogFrom render as fogged leader
-  uniform vec3 uLeader;      // x = clipStart, y = totalLength, z = 1 enables tongue/clip
-  uniform float uLit;        // 0 = film strip gate lit, 1 = canister ambient lit
+  uniform float uOffset;
+  uniform float uFrames;
+  uniform float uFogFrom;
+  uniform vec3 uLeader;
+  uniform float uLit;
   uniform float uTime;
   varying vec2 vFilm;
 
@@ -135,7 +144,6 @@ export const stripFrag = /* glsl */ `
       vec2 iuv = vec2((lx - marginX) / PIC_W, (y - marginY) / PIC_H);
       vec3 img = sampleCell(f, iuv);
       if (f < 0.5 && uUseHeroTex > 0.5) {
-        // Already rendered in linear darkroom tone by worldScene -> zero tone shift on handoff!
         col = img;
       } else {
         float lum = dot(img, vec3(0.2126, 0.7152, 0.0722));
@@ -165,10 +173,15 @@ export const worldVert = /* glsl */ `
   }
 `;
 
-/** Clean darkroom emulsion paper base (zero duplicate baked circles!) */
+/** Clean darkroom emulsion paper base: pure charcoal mono <-> rich twilight editorial color */
 export const worldFrag = /* glsl */ `
   uniform sampler2D tWorld;
   uniform vec2 uTile;
+  uniform vec2 uRes;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
   varying vec2 vUv;
 
   ${glslCommon}
@@ -176,19 +189,41 @@ export const worldFrag = /* glsl */ `
   void main() {
     vec2 wuv = vUv * uTile;
     vec3 base = texture2D(tWorld, wuv).rgb;
-    float baseLum = dot(base, vec3(0.2126, 0.7152, 0.0722));
-    vec3 mono = mix(vec3(baseLum), base, 0.05);
+    float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    vec3 mono = mix(vec3(lum), base, 0.05);
     float tooth = vnoise(wuv * vec2(1200.0, 1080.0)) - 0.5;
-    mono += tooth * 0.012;
-    gl_FragColor = vec4(max(mono, vec3(0.036, 0.037, 0.044)), 1.0);
+    mono = max(mono + tooth * 0.012, vec3(0.036, 0.037, 0.044));
+
+    // Refined cool twilight-botanical color grade (deep indigo-teal shadows + mineral sage/ice highlights, ZERO orange)
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    if (cf > 0.001) {
+      float drift = vnoise(wuv * 2.2);
+      vec3 shadowTint = mix(vec3(0.044, 0.072, 0.104), vec3(0.048, 0.088, 0.086), drift);
+      vec3 midTint = mix(vec3(0.11, 0.20, 0.25), vec3(0.13, 0.23, 0.20), smoothstep(0.32, 0.72, drift));
+      vec3 hiTint = vec3(0.76, 0.88, 0.92);
+      vec3 graded = mix(shadowTint, midTint, smoothstep(0.04, 0.24, lum));
+      graded = mix(graded, hiTint * (0.55 + lum * 0.65), smoothstep(0.24, 0.78, lum));
+      graded += tooth * 0.014;
+      mono = mix(mono, graded, cf);
+    }
+
+    gl_FragColor = vec4(mono, 1.0);
   }
 `;
 
-/** Real photographic darkroom collage depth layer shader */
+/** Real photographic darkroom collage depth layer with per-element refined analog color */
 export const layerFrag = /* glsl */ `
   uniform sampler2D tLayer;
   uniform float uOpacity;
   uniform float uBoost;
+  uniform vec3 uShadowColor;
+  uniform vec3 uMidColor;
+  uniform vec3 uHighlightColor;
+  uniform vec2 uRes;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
   varying vec2 vUv;
 
   ${glslCommon}
@@ -197,17 +232,33 @@ export const layerFrag = /* glsl */ `
     vec4 tex = texture2D(tLayer, vUv);
     float a = tex.a * uOpacity;
     if (a < 0.004) discard;
+
     float lum = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
-    vec3 col = mix(vec3(lum), tex.rgb, 0.04) * uBoost;
+    vec3 mono = mix(vec3(lum), tex.rgb, 0.04) * uBoost;
     float tooth = vnoise(vUv * 420.0) - 0.5;
-    col = max(col + tooth * 0.014, vec3(0.036, 0.037, 0.044));
-    gl_FragColor = vec4(col, a);
+    mono = max(mono + tooth * 0.014, vec3(0.036, 0.037, 0.044));
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    if (cf > 0.001) {
+      vec3 cCol = mix(uShadowColor, uMidColor, smoothstep(0.04, 0.48, lum));
+      cCol = mix(cCol, uHighlightColor, smoothstep(0.45, 0.92, lum));
+      // Preserve photographic tonal shading while bringing rich balanced analog color
+      cCol = cCol * mix(0.68, 1.12, lum) * uBoost + tooth * 0.014;
+      mono = mix(mono, max(cCol, vec3(0.038, 0.046, 0.056)), cf);
+    }
+
+    gl_FragColor = vec4(mono, a);
   }
 `;
 
-/** Photographic Hero title ("Andy Sarne") fused with silver-halide paper tooth */
+/** Photographic Hero title ("Andy Sarne") warming softly into ivory-cream in color mode */
 export const titlePlateFrag = /* glsl */ `
   uniform sampler2D tTitlePlate;
+  uniform vec2 uRes;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
   varying vec2 vUv;
 
   ${glslCommon}
@@ -218,7 +269,10 @@ export const titlePlateFrag = /* glsl */ `
     float tooth = vnoise(vUv * vec2(320.0, 160.0));
     float clump = vnoise(vUv * vec2(96.0, 52.0) + 2.7);
     float paperTexture = mix(0.89, 1.04, tooth * 0.6 + clump * 0.4);
-    vec3 col = plate.rgb * paperTexture;
+
+    float cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+    vec3 tint = mix(vec3(1.0, 1.0, 1.0), vec3(0.92, 0.97, 0.99), cf);
+    vec3 col = plate.rgb * tint * paperTexture;
     gl_FragColor = vec4(col, plate.a * 0.96);
   }
 `;
@@ -233,6 +287,11 @@ export const compositeFrag = /* glsl */ `
   uniform float uMode;       // 0 = canister / thread, 1 = running reel, 2 = live continuous canvas
   uniform vec2 uVelVec;
   uniform vec2 uLampC;
+  uniform vec2 uColorOrigin;
+  uniform float uColorRadius;
+  uniform float uColorFrom;
+  uniform float uColorTo;
+  uniform float uWaveEdge;   // 1 while expanding ring is active, fades to 0 at completion
   varying vec2 vUv;
 
   ${glslCommon}
@@ -273,8 +332,21 @@ export const compositeFrag = /* glsl */ `
 
     vec3 col = s.rgb + bg * (1.0 - s.a);
 
+    // Subtle analog film-ring glow right along the expanding radial color wavefront
+    float cf = 0.0;
+    if (uMode > 1.5) {
+      cf = radialColorFactor(gl_FragCoord.xy, uRes, uColorOrigin, uColorRadius, uColorFrom, uColorTo);
+      if (uWaveEdge > 0.005) {
+        vec2 suv = gl_FragCoord.xy / max(uRes, vec2(1.0));
+        float dist = length((suv - uColorOrigin) * vec2(aspect, 1.0));
+        float ring = exp(-pow((dist - uColorRadius) / 0.024, 2.0)) * uWaveEdge;
+        vec3 ringTint = mix(vec3(0.84, 0.87, 0.92), vec3(0.66, 0.88, 0.95), uColorTo);
+        col += ringTint * ring * 0.14;
+      }
+    }
+
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    if (lum > 0.66) {
+    if (lum > 0.64) {
       vec2 hOff = (4.5 * uPx) / max(uRes, vec2(1.0));
       float hSum = (
         dot(texture2D(tScene, clamp(uv + vec2(hOff.x, 0.0), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722)) +
@@ -282,11 +354,13 @@ export const compositeFrag = /* glsl */ `
         dot(texture2D(tScene, clamp(uv + vec2(0.0, hOff.y), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722)) +
         dot(texture2D(tScene, clamp(uv - vec2(0.0, hOff.y), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722))
       ) * 0.25;
-      col += vec3(0.90, 0.91, 0.93) * max(hSum - 0.64, 0.0) * 0.14;
+      vec3 halationTint = mix(vec3(0.90, 0.91, 0.93), vec3(0.78, 0.92, 0.96), cf);
+      col += halationTint * max(hSum - 0.62, 0.0) * 0.14;
     }
 
+    // Preserve natural analog color saturation when inside the color wave!
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    vec3 film = mix(vec3(l), col, 0.10);
+    vec3 film = mix(vec3(l), col, mix(0.10, 0.96, cf));
     film = film / (film + 0.085) * 0.94 + 0.022;
     col = mix(col, film, 0.14);
 
@@ -295,7 +369,7 @@ export const compositeFrag = /* glsl */ `
     float gCoarse = vnoise(gl_FragCoord.xy / max(2.8 * uPx, 1.0) + vec2(tick * 11.9, tick * 27.1)) - 0.5;
     float organicGrain = gFine * 0.44 + gMid * 0.36 + gCoarse * 0.20;
     float grainWeight = mix(0.84, 0.48, smoothstep(0.55, 0.95, lum));
-    float grainAmp = mix(0.062, 0.080, step(0.5, uMode));
+    float grainAmp = mix(0.062, 0.076, step(0.5, uMode));
     col += organicGrain * grainAmp * grainWeight;
 
     if (uMotion > 0.5) {

@@ -55,7 +55,6 @@ interface PlacedLayer {
   baseX: number;
   baseY: number;
   z: number;
-  /** Subtle pointer parallax offset in world units (1 unit = 10 CSS px) */
   shiftX: number;
   shiftY: number;
 }
@@ -64,7 +63,8 @@ const HOLD_TIME = 1.05;
 const THREAD_TIME = 0.56;
 const REEL_STEP_DURS = [0.34, 0.30, 0.30, 0.32, 0.34, 0.36, 0.38, 0.42, 0.48, 0.54];
 const REEL_FINAL_HOLD = 0.16;
-const PX_PER_UNIT = 10; // Exact 1:1 CSS-pixel-to-world-unit mapping (10px = 1 world unit)
+const COLOR_WAVE_DURATION = 0.92; // smooth, unhurried radial color bloom (seconds)
+const PX_PER_UNIT = 10;
 const PLATE_W = 1400;
 const PLATE_H = 660;
 
@@ -133,13 +133,11 @@ export class V2Engine {
   private canister: Canister | null = null;
   private atlas: StripAtlasResources | null = null;
 
-  // Running 35mm film strip scene (Phase 'reel')
   private reelScene = new THREE.Scene();
   private reelCam = new THREE.PerspectiveCamera(26, 1, 0.5, 4000);
   private reelMat: THREE.ShaderMaterial | null = null;
   private reelStrip: THREE.Mesh | null = null;
 
-  // Multi-layer 1:1 darkroom table world scene (Phase 'live' + GPU Hero capture!)
   private worldScene = new THREE.Scene();
   private worldCam = new THREE.OrthographicCamera(-72, 72, 45, -45, 0.1, 200);
   private heroCaptureCam = new THREE.OrthographicCamera(-80, 80, 45, -45, 0.1, 200);
@@ -150,6 +148,19 @@ export class V2Engine {
   private titleMesh: THREE.Mesh | null = null;
   private titleMat: THREE.ShaderMaterial | null = null;
   private placedLayers = new Map<WorldLayerId, PlacedLayer>();
+
+  // Shared reactive uniform references for radial click-to-color wave across ALL world shaders
+  private uResShared = { value: new THREE.Vector2(1, 1) };
+  private uColorOrigin = { value: new THREE.Vector2(0.5, 0.5) };
+  private uColorRadius = { value: 0 };
+  private uColorFrom = { value: 0 };
+  private uColorTo = { value: 0 };
+  private uWaveEdge = { value: 0 };
+
+  private colorActive = false;
+  private colorAnimating = false;
+  private colorWaveStart = 0;
+  private colorWaveMaxR = 2.0;
 
   private layoutMetrics: WorldLayoutMetrics = {
     aboutCenterY: 1350,
@@ -166,7 +177,6 @@ export class V2Engine {
   private last = 0;
   private resizeObserver: ResizeObserver;
 
-  // Hold + thread handoff state
   private holdShown = 0;
   private holding = false;
   private holdP = 0;
@@ -175,7 +185,6 @@ export class V2Engine {
   private threadStartRot = new THREE.Euler();
   private threadStartLen = 42;
 
-  // Reel instant snap-cut state
   private reelStart = 0;
   private reelSchedule: { start: number; end: number; frame: number }[] = [];
   private reelTotalDur = 3.94;
@@ -183,7 +192,6 @@ export class V2Engine {
   private rollDist = 140;
   private fullBleedDist = 60;
 
-  // Exact 1:1 pixel-locked camera coordinates (in CSS pixels from Hero top-left)
   private camPxX = 0;
   private camPxY = 0;
   private pointer = new THREE.Vector2(0, 0);
@@ -212,7 +220,6 @@ export class V2Engine {
       type: THREE.HalfFloatType,
     });
 
-    // Dedicated exact 16:9 GPU render target for Cell 0 ("Andy Sarne") -> 100% pixel-identical handoff!
     this.heroRT = new THREE.WebGLRenderTarget(1280, 720, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -227,7 +234,7 @@ export class V2Engine {
       depthWrite: false,
       uniforms: {
         tScene: { value: this.rt.texture },
-        uRes: { value: new THREE.Vector2(1, 1) },
+        uRes: this.uResShared,
         uPx: { value: 1 },
         uTime: { value: 0 },
         uExposure: { value: 0 },
@@ -235,6 +242,11 @@ export class V2Engine {
         uMode: { value: 0 },
         uVelVec: { value: new THREE.Vector2(0, 0) },
         uLampC: { value: new THREE.Vector2(0.5, 0.52) },
+        uColorOrigin: this.uColorOrigin,
+        uColorRadius: this.uColorRadius,
+        uColorFrom: this.uColorFrom,
+        uColorTo: this.uColorTo,
+        uWaveEdge: this.uWaveEdge,
       },
     });
     this.compositeScene.add(new THREE.Mesh(this.quadGeo, this.compositeMat));
@@ -258,6 +270,49 @@ export class V2Engine {
     if (this.phase === next) return;
     this.phase = next;
     this.opts.onPhaseChange(next);
+  }
+
+  /**
+   * Launch an expanding radial circle from exact screen click coordinates (clientX, clientY)
+   * toggling smoothly between pure Monochrome (0) and refined Analog Color Mode (1).
+   */
+  triggerColorWave(clientX: number, clientY: number, nextColor: boolean) {
+    const ux = clamp01(clientX / Math.max(1, this.viewW));
+    const uy = clamp01(1 - clientY / Math.max(1, this.viewH)); // WebGL origin bottom-left
+    const aspect = this.viewW / Math.max(1, this.viewH);
+
+    // Compute exact distance to the farthest screen corner in aspect-corrected UV space
+    const corners: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1],
+    ];
+    let maxR = 1.0;
+    for (const [cx, cy] of corners) {
+      const d = Math.hypot((cx - ux) * aspect, cy - uy);
+      if (d > maxR) maxR = d;
+    }
+
+    this.colorActive = nextColor;
+    this.uColorOrigin.value.set(ux, uy);
+    this.colorWaveMaxR = maxR + 0.12;
+
+    if (this.opts.reducedMotion) {
+      this.uColorFrom.value = nextColor ? 1 : 0;
+      this.uColorTo.value = nextColor ? 1 : 0;
+      this.uColorRadius.value = this.colorWaveMaxR;
+      this.uWaveEdge.value = 0;
+      this.colorAnimating = false;
+      return;
+    }
+
+    this.uColorFrom.value = nextColor ? 0 : 1;
+    this.uColorTo.value = nextColor ? 1 : 0;
+    this.uColorRadius.value = 0;
+    this.uWaveEdge.value = 1;
+    this.colorWaveStart = performance.now() / 1000;
+    this.colorAnimating = true;
   }
 
   async load() {
@@ -383,7 +438,6 @@ export class V2Engine {
     this.worldScene.clear();
     this.placedLayers.clear();
 
-    // Base continuous darkroom emulsion table covering the full Down -> Sideways -> Down span
     const baseW = 1400;
     const baseH = 1260;
     const baseGeo = new THREE.PlaneGeometry(baseW, baseH, 1, 1);
@@ -393,6 +447,11 @@ export class V2Engine {
       uniforms: {
         tWorld: { value: this.worldTex },
         uTile: { value: new THREE.Vector2(3.6, 3.6) },
+        uRes: this.uResShared,
+        uColorOrigin: this.uColorOrigin,
+        uColorRadius: this.uColorRadius,
+        uColorFrom: this.uColorFrom,
+        uColorTo: this.uColorTo,
       },
       depthWrite: false,
       depthTest: false,
@@ -402,26 +461,65 @@ export class V2Engine {
     this.worldPlane.renderOrder = 0;
     this.worldScene.add(this.worldPlane);
 
-    // Individual photographic darkroom artwork layers (unique per section — zero fake shader rings!)
+    // Individual photographic darkroom layers with bespoke, balanced analog color-mode grades
     const layerConfig: Record<
       WorldLayerId,
-      { z: number; opacity: number; boost: number; shiftX: number; shiftY: number; order: number }
+      {
+        z: number;
+        opacity: number;
+        boost: number;
+        shiftX: number;
+        shiftY: number;
+        order: number;
+        shadow: number;
+        mid: number;
+        hi: number;
+      }
     > = {
-      // Hero: real dark eclipse + real pale moon + real botanical fern (3 separate depth layers!)
-      heroEclipse: { z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 2.2, shiftY: 1.3, order: 1 },
-      heroMoon: { z: 0.4, opacity: 0.88, boost: 1.05, shiftX: -2.8, shiftY: -1.6, order: 2 },
-      heroFern: { z: 0.6, opacity: 0.82, boost: 0.96, shiftX: 3.4, shiftY: 1.9, order: 3 },
-      // About: torn archival paper strip + botanical reeds/thorns + solarized leaf print plate
-      aboutTornStrip: { z: 0.2, opacity: 0.42, boost: 0.90, shiftX: -1.8, shiftY: -1.0, order: 4 },
-      aboutReeds: { z: 0.5, opacity: 0.50, boost: 0.94, shiftX: 2.6, shiftY: 1.4, order: 5 },
-      aboutLeafPlate: { z: 0.3, opacity: 0.58, boost: 0.94, shiftX: -2.2, shiftY: 1.1, order: 6 },
-      // Work horizontal 35mm film-strip light-table: shattered glass shards -> optical prism -> torn moiré -> darkroom moth
-      workShards: { z: 0.3, opacity: 0.56, boost: 0.96, shiftX: 2.4, shiftY: 1.3, order: 7 },
-      workPrism: { z: 0.3, opacity: 0.56, boost: 0.96, shiftX: -2.5, shiftY: -1.2, order: 8 },
-      workMoire: { z: 0.3, opacity: 0.52, boost: 0.94, shiftX: 2.2, shiftY: -1.1, order: 9 },
-      workMoth: { z: 0.3, opacity: 0.62, boost: 0.96, shiftX: -2.4, shiftY: 1.2, order: 10 },
-      // Contact: warped optical stripe orb + registration crosshairs
-      contactOpOrb: { z: 0.3, opacity: 0.26, boost: 0.90, shiftX: 2.2, shiftY: 1.2, order: 11 },
+      heroEclipse: {
+        z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 2.2, shiftY: 1.3, order: 1,
+        shadow: 0x0c1829, mid: 0x162d48, hi: 0x264b6e,
+      },
+      heroMoon: {
+        z: 0.4, opacity: 0.88, boost: 1.05, shiftX: -2.8, shiftY: -1.6, order: 2,
+        shadow: 0x4c3742, mid: 0xb88ea0, hi: 0xead8e0,
+      },
+      heroFern: {
+        z: 0.6, opacity: 0.82, boost: 0.96, shiftX: 3.4, shiftY: 1.9, order: 3,
+        shadow: 0x183d2b, mid: 0x4ea874, hi: 0xb8ecc6,
+      },
+      aboutTornStrip: {
+        z: 0.2, opacity: 0.42, boost: 0.90, shiftX: -1.8, shiftY: -1.0, order: 4,
+        shadow: 0x22302c, mid: 0x7a968c, hi: 0xd6e4dc,
+      },
+      aboutReeds: {
+        z: 0.5, opacity: 0.50, boost: 0.94, shiftX: 2.6, shiftY: 1.4, order: 5,
+        shadow: 0x183a2c, mid: 0x56a678, hi: 0xbde8ca,
+      },
+      aboutLeafPlate: {
+        z: 0.3, opacity: 0.58, boost: 0.94, shiftX: -2.2, shiftY: 1.1, order: 6,
+        shadow: 0x3a2632, mid: 0xa6788c, hi: 0xe2ccd6,
+      },
+      workShards: {
+        z: 0.3, opacity: 0.56, boost: 0.96, shiftX: 2.4, shiftY: 1.3, order: 7,
+        shadow: 0x142c3e, mid: 0x5caad4, hi: 0xd0eef9,
+      },
+      workPrism: {
+        z: 0.3, opacity: 0.56, boost: 0.96, shiftX: -2.5, shiftY: -1.2, order: 8,
+        shadow: 0x3c1e2a, mid: 0xb86882, hi: 0xecc2d0,
+      },
+      workMoire: {
+        z: 0.3, opacity: 0.52, boost: 0.94, shiftX: 2.2, shiftY: -1.1, order: 9,
+        shadow: 0x1e243e, mid: 0x687cb8, hi: 0xc6d2f0,
+      },
+      workMoth: {
+        z: 0.3, opacity: 0.62, boost: 0.96, shiftX: -2.4, shiftY: 1.2, order: 10,
+        shadow: 0x163632, mid: 0x54a898, hi: 0xc4eee4,
+      },
+      contactOpOrb: {
+        z: 0.3, opacity: 0.26, boost: 0.90, shiftX: 2.2, shiftY: 1.2, order: 11,
+        shadow: 0x183238, mid: 0x5ca4a8, hi: 0xc4e8ea,
+      },
     };
 
     for (const [id, img] of layerImgs) {
@@ -440,6 +538,14 @@ export class V2Engine {
           tLayer: { value: tex },
           uOpacity: { value: cfg.opacity },
           uBoost: { value: cfg.boost },
+          uShadowColor: { value: new THREE.Color(cfg.shadow) },
+          uMidColor: { value: new THREE.Color(cfg.mid) },
+          uHighlightColor: { value: new THREE.Color(cfg.hi) },
+          uRes: this.uResShared,
+          uColorOrigin: this.uColorOrigin,
+          uColorRadius: this.uColorRadius,
+          uColorFrom: this.uColorFrom,
+          uColorTo: this.uColorTo,
         },
         transparent: true,
         depthWrite: false,
@@ -466,12 +572,16 @@ export class V2Engine {
       });
     }
 
-    // Fused "Andy Sarne" emulsion typography plate (topmost inside Hero!)
     this.titleMat = new THREE.ShaderMaterial({
       vertexShader: worldVert,
       fragmentShader: titlePlateFrag,
       uniforms: {
         tTitlePlate: { value: this.titleTex },
+        uRes: this.uResShared,
+        uColorOrigin: this.uColorOrigin,
+        uColorRadius: this.uColorRadius,
+        uColorFrom: this.uColorFrom,
+        uColorTo: this.uColorTo,
       },
       transparent: true,
       depthWrite: false,
@@ -483,7 +593,6 @@ export class V2Engine {
     this.worldScene.add(this.titleMesh);
   }
 
-  /** Update real DOM layout positions so every darkroom artwork sits locked to its section. */
   setLayoutMetrics(metrics: WorldLayoutMetrics) {
     this.layoutMetrics = metrics;
     this.layoutWorldElements();
@@ -492,7 +601,6 @@ export class V2Engine {
     }
   }
 
-  /** Exact 1:1 CSS pixel offset of the viewport camera from Hero origin (0, 0). */
   setCameraPixels(xPx: number, yPx: number) {
     this.camPxX = xPx;
     this.camPxY = yPx;
@@ -503,7 +611,6 @@ export class V2Engine {
     const visH = this.viewH / PX_PER_UNIT;
     const narrow = this.viewW < 820;
 
-    // Configure orthographic worldCam so 1 world unit === exactly 10 CSS pixels!
     this.worldCam.left = -visW * 0.5;
     this.worldCam.right = visW * 0.5;
     this.worldCam.top = visH * 0.5;
@@ -522,12 +629,11 @@ export class V2Engine {
 
     const u = Math.min(visW, visH);
 
-    // 1) HERO (anchored at origin 0,0) — Real separated Eclipse + Moon + Botanical Fern
+    // 1) HERO
     place('heroEclipse', -visW * (narrow ? 0.08 : 0.09), visH * (narrow ? 0.02 : 0.03), u * (narrow ? 0.88 : 0.82));
     place('heroMoon', -visW * (narrow ? 0.25 : 0.24), -visH * (narrow ? 0.18 : 0.19), u * (narrow ? 0.68 : 0.64));
     place('heroFern', -visW * (narrow ? 0.14 : 0.15), -visH * (narrow ? 0.08 : 0.07), u * (narrow ? 0.82 : 0.78));
 
-    // "Andy Sarne" typography fused directly in upper-right-center of Hero
     if (this.titleMesh) {
       const plateAspect = PLATE_W / PLATE_H;
       const tw = visW * (narrow ? 0.80 : 0.44);
@@ -538,13 +644,13 @@ export class V2Engine {
       this.titleMesh.position.set(tx, ty, 1.0);
     }
 
-    // 2) ABOUT & TECH STACK (scrolled strictly downward 1:1!)
+    // 2) ABOUT
     const aboutY = -this.layoutMetrics.aboutCenterY / PX_PER_UNIT;
     place('aboutTornStrip', -visW * (narrow ? 0.36 : 0.40), aboutY, visH * 0.78);
     place('aboutReeds', -visW * (narrow ? 0.24 : 0.32), aboutY - visH * 0.05, visH * 0.54);
     place('aboutLeafPlate', visW * (narrow ? 0.38 : 0.37), aboutY + visH * 0.02, visH * 0.64);
 
-    // 3) SELECTED WORK HORIZONTAL 35MM FILM-STRIP LIGHT TABLE (panning 1:1 sideways!)
+    // 3) SELECTED WORK HORIZONTAL LIGHT TABLE
     const workY = -this.layoutMetrics.workTopY / PX_PER_UNIT;
     const wSpan = Math.max(visW * 1.4, this.layoutMetrics.workShiftX / PX_PER_UNIT);
     place('workShards', wSpan * 0.08, workY + visH * 0.22, visH * 0.80);
@@ -552,16 +658,12 @@ export class V2Engine {
     place('workMoire', wSpan * 0.64, workY + visH * 0.22, visH * 0.72);
     place('workMoth', wSpan * 0.96, workY + visH * 0.30, visH * 0.38);
 
-    // 4) CONTACT & SARNE BLOG PREVIEW (scrolled strictly downward 1:1 from right end of strip!)
+    // 4) CONTACT
     const contactX = this.layoutMetrics.workShiftX / PX_PER_UNIT;
     const contactY = -this.layoutMetrics.contactCenterY / PX_PER_UNIT;
     place('contactOpOrb', contactX - visW * (narrow ? 0.30 : 0.35), contactY - visH * 0.14, u * 0.64);
   }
 
-  /**
-   * Render worldScene at Hero rest pose (cam = 0,0; pointer = 0,0) using an exact 16:9
-   * aperture orthographic camera into heroRT so Cell 0 is 100% pixel-identical to live Hero!
-   */
   private captureHeroFrame() {
     if (!this.worldPlane) return;
     const visW = this.viewW / PX_PER_UNIT;
@@ -581,7 +683,14 @@ export class V2Engine {
     this.heroCaptureCam.position.set(0, 0, 20);
     this.heroCaptureCam.updateProjectionMatrix();
 
-    // Ensure layers sit at exact rest position (pointer = 0, 0) during Hero capture
+    // Always capture Hero reel frame in pure rest monochrome
+    const prevFrom = this.uColorFrom.value;
+    const prevTo = this.uColorTo.value;
+    const prevR = this.uColorRadius.value;
+    this.uColorFrom.value = 0;
+    this.uColorTo.value = 0;
+    this.uColorRadius.value = 0;
+
     for (const layer of this.placedLayers.values()) {
       layer.mesh.position.set(layer.baseX, layer.baseY, layer.z);
     }
@@ -591,6 +700,10 @@ export class V2Engine {
     this.renderer.clear();
     this.renderer.render(this.worldScene, this.heroCaptureCam);
     this.renderer.setRenderTarget(null);
+
+    this.uColorFrom.value = prevFrom;
+    this.uColorTo.value = prevTo;
+    this.uColorRadius.value = prevR;
   }
 
   private computeReelDistances() {
@@ -634,6 +747,12 @@ export class V2Engine {
     this.holdShown = performance.now() / 1000;
     this.camPxX = 0;
     this.camPxY = 0;
+    this.colorActive = false;
+    this.colorAnimating = false;
+    this.uColorFrom.value = 0;
+    this.uColorTo.value = 0;
+    this.uColorRadius.value = 0;
+    this.uWaveEdge.value = 0;
     this.captureHeroFrame();
     this.setPhase('hold');
     this.opts.onHold(0);
@@ -672,7 +791,7 @@ export class V2Engine {
     const rtH = Math.max(2, Math.floor(h * this.dpr));
     this.rt.setSize(rtW, rtH);
 
-    this.compositeMat.uniforms.uRes.value.set(rtW, rtH);
+    this.uResShared.value.set(rtW, rtH);
     this.compositeMat.uniforms.uPx.value = this.dpr;
 
     this.canCam.aspect = w / h;
@@ -715,7 +834,7 @@ export class V2Engine {
       return;
     }
 
-    this.renderLiveWorld();
+    this.renderLiveWorld(now);
   }
 
   private renderCanister(now: number, dt: number) {
@@ -896,15 +1015,28 @@ export class V2Engine {
     this.renderer.render(this.compositeScene, this.quadCam);
   }
 
-  private renderLiveWorld() {
+  private renderLiveWorld(now: number) {
     if (!this.worldPlane) return;
     const reduced = this.opts.reducedMotion;
 
-    // Exact 1:1 zero-lag pixel lock so HTML sections & 35mm film strip stick physically to the darkroom table!
+    // Advance expanding radial color-mode circle smoothly over COLOR_WAVE_DURATION (0.92s)
+    if (this.colorAnimating) {
+      const t = clamp01((now - this.colorWaveStart) / COLOR_WAVE_DURATION);
+      const eased = easeInOutCubic(t);
+      this.uColorRadius.value = eased * this.colorWaveMaxR;
+      // Soft glowing wavefront peaks mid-travel and vanishes cleanly at completion
+      this.uWaveEdge.value = Math.sin(t * Math.PI);
+      if (t >= 1) {
+        this.colorAnimating = false;
+        this.uColorFrom.value = this.colorActive ? 1 : 0;
+        this.uColorTo.value = this.colorActive ? 1 : 0;
+        this.uWaveEdge.value = 0;
+      }
+    }
+
     this.worldCam.position.set(this.camPxX / PX_PER_UNIT, -this.camPxY / PX_PER_UNIT, 20);
     this.worldCam.updateProjectionMatrix();
 
-    // Subtle independent mouse-hover parallax on the REAL photographic darkroom elements
     const px = reduced ? 0 : this.pointerSmooth.x;
     const py = reduced ? 0 : this.pointerSmooth.y;
     for (const layer of this.placedLayers.values()) {
