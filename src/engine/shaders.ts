@@ -1,19 +1,27 @@
-// All lengths on the strip are millimetres of real 35 mm film:
-// 35 mm wide, a frame every 38 mm (8 perforations), a 36 x 24 mm picture.
+// Unified monochrome 35mm darkroom GLSL pipeline:
+// - stripFrag: single shared shader for BOTH canister emerging film AND the running film roll
+// - worldFrag: tall continuous monochrome darkroom wall with interactive counter-shifting optical circles
+//              and aspect-locked fused Hero typography
+// - compositeFrag: 24fps multi-octave silver-halide grain, gate weave, and cool-silver halation
 
-const common = /* glsl */ `
+const glslCommon = /* glsl */ `
   float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
   }
+
   float vnoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
-               mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+    return mix(
+      mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+      mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
   }
+
   float sdRoundBox(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -29,370 +37,388 @@ export const fullscreenVert = /* glsl */ `
 `;
 
 export const stripVert = /* glsl */ `
-  varying vec2 vFilm;   // x: mm along the strip from the centre of the view, y: mm across (0 bottom edge, 35 top)
-  varying float vDepth; // mm behind the front of the drum
-  varying vec2 vNdc;
+  varying vec2 vFilm;
   void main() {
     vFilm = uv;
-    vDepth = -position.z;
-    vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    vNdc = clip.xy / clip.w;
-    gl_Position = clip;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 export const stripFrag = /* glsl */ `
   uniform sampler2D tAtlas;
-  uniform vec2 uGrid;        // atlas columns, rows
-  uniform sampler2D tEdge;   // edge printing, one row per frame
+  uniform vec2 uGrid;        // 4, 3
+  uniform sampler2D tEdge;
   uniform float uEdgeRows;
-  uniform float uEdgeFirst;  // frame index of the first edge row
-  uniform float uOffset;     // strip position, in frames; frame n is centred when uOffset == n
-  uniform float uFrames;     // frames with content of their own
-  uniform float uCycle;      // after the last frame the roll repeats frames 1..uCycle
-  uniform float uActive;
-  uniform float uDevelop;    // 0..1, the frame under the pointer clears a little
-  uniform float uMotion;
-  // live picture: a video or a screenshot that pans, shown in one frame
-  uniform sampler2D tPlay;
-  uniform float uPlayFrame;  // which frame shows it (-1: none)
-  uniform float uPlayMix;    // 0 the still print, 1 the live picture
-  uniform float uPlayClear;  // 0 printed old and faded, 1 clean, as projected
-  uniform vec4 uPlayCrop;    // uv scale (xy) and offset (zw) inside the picture
-  // a frame taken out of the roll
-  uniform float uCut;        // the frame cut from the strip (-1: none)
-  uniform float uCutAmt;
-  uniform float uOnly;       // draw only this frame (the piece in the hand); -1 draws the roll
-  uniform float uLit;        // 0 lit by the lamp behind, 1 evenly lit
-  uniform float uDim;
-  uniform float uFogFrom;    // frames past this one are leader too (the cassette's tongue end)
-  uniform vec3 uLeader;      // the leader out of its cassette: x clips what is still inside, y is the free end; z 1 turns it on        // the roll sinks into the dark while a frame is out
+  uniform float uEdgeFirst;
+  uniform float uOffset;     // frame centered at vFilm.x = 0
+  uniform float uFrames;     // 11 (0 = Hero, 1..10 = frame-10..frame-01)
+  uniform float uFogFrom;    // frames >= uFogFrom render as fogged leader
+  uniform vec3 uLeader;      // x = clipStart, y = totalLength, z = 1 enables tongue/clip
+  uniform float uLit;        // 0 = film strip gate lit, 1 = canister ambient lit
+  uniform float uTime;
   varying vec2 vFilm;
-  varying float vDepth;
-  varying vec2 vNdc;
 
-  ${common}
+  ${glslCommon}
 
-  const float PITCH = 38.0;
-  const float WIDTH = 35.0;
+  const float PITCH = 46.0;
+  const float FILM_H = 35.0;
+  const float PIC_W = 42.67;
+  const float PIC_H = 24.0;
 
-  vec3 sampleCell(float cell, vec2 iuv, float bias) {
-    iuv = clamp(iuv, vec2(0.004), vec2(0.996));
+  vec3 sampleCell(float cell, vec2 iuv) {
+    vec2 clamped = clamp(iuv, vec2(0.002), vec2(0.998));
     vec2 c = vec2(mod(cell, uGrid.x), floor(cell / uGrid.x));
-    // canvas rows run top to bottom; the texture is flipped
-    vec2 auv = vec2((c.x + iuv.x) / uGrid.x, 1.0 - (c.y + 1.0 - iuv.y) / uGrid.y);
-    return texture2D(tAtlas, auv, bias).rgb;
-  }
-
-  // an old print: most of the colour gone, warm cast, shallow contrast, lens fall-off
-  vec3 oldPrint(vec3 img, float dev, float seed, vec2 iuv, float f) {
-    float l = dot(img, vec3(0.2126, 0.7152, 0.0722));
-    vec3 faded = mix(vec3(l), img, mix(0.26, 0.55, dev));
-    faded = faded * vec3(1.06, 0.95, 0.78) + vec3(0.03, 0.014, 0.0);
-    faded = 0.075 + 0.8 * faded;
-    faded = mix(faded, faded / (faded + 0.35) * 1.35, 0.35);
-    // every frame was exposed a little differently
-    faded *= 0.84 + 0.2 * seed;
-    vec2 q = (iuv - 0.5) * vec2(1.0, 1.25);
-    faded *= 1.0 - dot(q, q) * 0.95;
-    // a few frames caught light at the edge of the roll
-    float leakSide = hash12(vec2(f, 3.31)) > 0.5 ? iuv.x : 1.0 - iuv.x;
-    float leak = step(0.62, hash12(vec2(f, 9.7))) * smoothstep(0.42, 0.0, leakSide) * (0.6 + 0.4 * vnoise(vec2(iuv.y * 3.0, f)));
-    return faded + vec3(0.55, 0.3, 0.1) * leak * 0.45;
+    vec2 auv = vec2((c.x + clamped.x) / uGrid.x, 1.0 - (c.y + 1.0 - clamped.y) / uGrid.y);
+    return texture2D(tAtlas, auv).rgb;
   }
 
   void main() {
-    float sx = vFilm.x + uOffset * PITCH + PITCH * 0.5;
     float y = vFilm.y;
-    float f = floor(sx / PITCH);
-    float lx = sx - f * PITCH;
-    if (uOnly > -0.5 && abs(f - uOnly) > 0.5) discard;
-    float aa = max(fwidth(sx), 0.02) * 0.8;
+    float maxY = FILM_H;
 
-    // perforations: 8 per frame, 2.8 x 1.98 mm, rounded
-    float pitch = PITCH / 8.0;
-    float px = mod(lx, pitch) - pitch * 0.5;
-    float dHole = min(sdRoundBox(vec2(px, y - 3.0), vec2(1.4, 0.99), 0.5),
-                      sdRoundBox(vec2(px, y - 32.0), vec2(1.4, 0.99), 0.5));
-    float hole = 1.0 - smoothstep(-aa, aa, dHole);
-    float alpha = smoothstep(0.0, aa, y) * smoothstep(0.0, aa, WIDTH - y) * (1.0 - hole);
-    if (abs(f - uCut) < 0.5) alpha *= 1.0 - uCutAmt;
     if (uLeader.z > 0.5) {
       if (vFilm.x < uLeader.x) discard;
-      // the tongue: the last 62 mm of a leader are cut to half width, with a curved shoulder and a rounded tip
-      float e = uLeader.y - vFilm.x;
-      float top = mix(16.2, WIDTH + 1.0, smoothstep(58.0, 70.0, e));
-      float dTip = sdRoundBox(vec2(e - 30.0, y - 8.1), vec2(30.0, 8.1), 4.0);
-      float tongue = e < 58.0 ? 1.0 - smoothstep(-aa, aa, dTip) : 1.0 - smoothstep(top - aa, top + aa, y);
-      alpha *= tongue;
+      float tipDist = uLeader.y - vFilm.x;
+      float tongue = smoothstep(52.0, 2.0, tipDist);
+      maxY = mix(FILM_H, FILM_H * 0.56, tongue * tongue);
+      if (y > maxY) discard;
     }
 
-    // light from the lamp behind the film
-    vec2 lp = vNdc * vec2(0.62, 1.05);
-    float lamp = exp(-dot(lp, lp) * 1.35);
-    float depthShade = 1.0 - smoothstep(4.0, 46.0, vDepth) * 0.78;
-    float light = mix((0.28 + 0.92 * lamp) * depthShade, 1.0, uLit);
+    float sx = vFilm.x + uOffset * PITCH + PITCH * 0.5;
+    float f = floor(sx / PITCH);
+    float lx = sx - f * PITCH;
+    float aa = max(fwidth(sx), 0.03);
 
-    // film base: deep amber, slightly uneven, darker along the cut edges
-    float density = 0.9 + 0.1 * vnoise(vec2(sx * 0.08, y * 0.35)) + 0.05 * (vnoise(vec2(sx * 1.7, y * 2.3)) - 0.5);
-    vec3 col = vec3(0.3, 0.165, 0.075) * density;
-    col *= mix(0.55, 1.0, smoothstep(0.0, 0.7, y) * smoothstep(0.0, 0.7, WIDTH - y));
-    // halo of the perforation edges
-    col *= mix(1.0, 0.72, smoothstep(0.35, 0.0, dHole));
+    // 8 rounded sprocket perforations per 46mm pitch on top & bottom rails
+    float holePitch = PITCH / 8.0;
+    float px = mod(lx, holePitch) - holePitch * 0.5;
+    float dTop = sdRoundBox(vec2(px, y - (FILM_H - 2.9)), vec2(1.48, 0.96), 0.42);
+    float dBot = sdRoundBox(vec2(px, y - 2.9), vec2(1.48, 0.96), 0.42);
+    float holeAlpha = smoothstep(-aa, aa, min(dTop, dBot));
 
-    // the picture, 36 x 24 mm
-    float dImg = sdRoundBox(vec2(lx - 19.0, y - 17.5), vec2(18.0, 12.0), 0.55);
-    float inImg = 1.0 - smoothstep(-aa, aa, dImg);
-    vec2 iuv = vec2((lx - 1.0) / 36.0, (y - 5.5) / 24.0);
+    // Matte dark monochrome acetate base (strictly zero orange)
+    float grain = vnoise(vec2(sx * 0.45, y * 0.95));
+    float sheen = exp(-pow((y - FILM_H * 0.5) / 14.5, 2.0)) * mix(0.035, 0.068, uLit);
+    vec3 acetate = vec3(0.048, 0.050, 0.056) + sheen * vec3(0.88, 0.90, 0.92) + (grain - 0.5) * 0.022;
 
-    float cell = f < uFrames ? f : 1.0 + mod(f - uFrames, uCycle);
-    float seed = hash12(vec2(f + 11.0, 7.13));
-    float dev = (abs(f - uActive) < 0.5 ? uDevelop : 0.0);
-
-    vec3 pic;
-    if (f < 0.0 || f > uFogFrom) {
-      // leader: fogged, nearly opaque
-      pic = vec3(0.065, 0.038, 0.02) * (0.85 + 0.3 * vnoise(vec2(sx * 0.12, y * 0.2)));
-    } else {
-      // soft focus of an old lens: mip bias plus four offset taps
-      float bias = mix(1.6, 0.4, dev);
-      float o = mix(0.0032, 0.0012, dev);
-      vec3 img = sampleCell(cell, iuv, bias) * 0.4
-               + (sampleCell(cell, iuv + vec2(o, 0.0), bias) + sampleCell(cell, iuv - vec2(o, 0.0), bias)
-               +  sampleCell(cell, iuv + vec2(0.0, o * 1.5), bias) + sampleCell(cell, iuv - vec2(0.0, o * 1.5), bias)) * 0.15;
-      pic = oldPrint(img, dev, seed, iuv, f);
-      if (abs(f - uPlayFrame) < 0.5 && uPlayMix > 0.001) {
-        vec3 live = texture2D(tPlay, clamp(iuv, 0.0, 1.0) * uPlayCrop.xy + uPlayCrop.zw).rgb;
-        vec3 clean = live * vec3(1.03, 0.995, 0.95) + vec3(0.012, 0.006, 0.0);
-        pic = mix(pic, mix(oldPrint(live, dev, seed, iuv, f), clean, uPlayClear), uPlayMix);
-      }
-    }
-    col = mix(col, pic, inImg);
-
-    // edge printing between the perforations and the edge
-    float row = f - uEdgeFirst;
-    if (row >= 0.0 && row < uEdgeRows) {
-      float band = -1.0;
-      float t = 0.0;
-      if (y > 0.28 && y < 1.82) { band = 1.0; t = (y - 0.28) / 1.54; }
-      else if (y > 33.18 && y < 34.72) { band = 0.0; t = (y - 33.18) / 1.54; }
-      if (band >= 0.0) {
-        float v = 1.0 - (row + band * 0.5 + (1.0 - t) * 0.5) / uEdgeRows;
-        float ink = texture2D(tEdge, vec2(lx / PITCH, v)).r;
-        col = mix(col, vec3(0.96, 0.76, 0.46), ink * 0.75);
-      }
+    // Subtle monochrome edge markings ("AUVRY 400" & frame numbers) along sprocket rails
+    float row = clamp(f - uEdgeFirst, 0.0, uEdgeRows - 1.0);
+    float inTopEdge = step(FILM_H - 5.1, y) * step(y, FILM_H - 3.9);
+    float inBotEdge = step(3.9, y) * step(y, 5.1);
+    if (inTopEdge > 0.5 && y <= maxY - 0.6) {
+      float ev = 1.0 - (row + 0.5 * (1.0 - (y - (FILM_H - 5.1)) / 1.2)) / uEdgeRows;
+      float ink = texture2D(tEdge, vec2(lx / PITCH, ev)).r;
+      acetate = mix(acetate, vec3(0.68, 0.69, 0.71), ink * 0.52);
+    } else if (inBotEdge > 0.5) {
+      float ev = 1.0 - (row + 0.5 + 0.5 * (1.0 - (y - 3.9) / 1.2)) / uEdgeRows;
+      float ink = texture2D(tEdge, vec2(lx / PITCH, ev)).r;
+      acetate = mix(acetate, vec3(0.68, 0.69, 0.71), ink * 0.52);
     }
 
-    col *= light;
-    // a faint sheen across the gelatin
-    col += vec3(0.18, 0.12, 0.06) * exp(-pow((vNdc.y - 0.12) * 2.6, 2.0)) * 0.12 * depthShade;
+    // Picture window (16:9 centered inside 35mm rails)
+    float marginX = (PITCH - PIC_W) * 0.5;
+    float marginY = (FILM_H - PIC_H) * 0.5;
+    bool inPic =
+      lx >= marginX &&
+      lx <= PITCH - marginX &&
+      y >= marginY &&
+      y <= FILM_H - marginY &&
+      f >= 0.0 &&
+      f < min(uFrames, uFogFrom);
 
-    col *= 1.0 - uDim;
+    vec3 col = acetate;
+    float alpha = 0.99 * holeAlpha;
+
+    if (inPic) {
+      vec2 iuv = vec2((lx - marginX) / PIC_W, (y - marginY) / PIC_H);
+      vec3 img = sampleCell(f, iuv);
+      float lum = dot(img, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(lum), img, 0.05);
+      col = max(col, vec3(0.036, 0.037, 0.044));
+      alpha = 1.0;
+    } else if (f >= uFogFrom || f < 0.0) {
+      float leaderPulse = 0.5 + 0.5 * sin(sx * 0.04 - uTime * 1.4);
+      col += leaderPulse * 0.008 * vec3(0.9, 0.91, 0.93);
+    }
+
+    if (uLeader.z > 0.5) {
+      col *= mix(0.45, 1.0, smoothstep(0.0, 9.0, vFilm.x - uLeader.x));
+    }
+
+    if (alpha < 0.02) discard;
     gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+export const worldVert = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const worldFrag = /* glsl */ `
+  uniform sampler2D tWorld;
+  uniform sampler2D tTitlePlate;
+  uniform vec4 uTitleRect;
+  uniform float uTitleReveal;
+  uniform vec2 uPointer;      // smoothed NDC [-1, 1] (zero under reducedMotion)
+  uniform float uWorldAspect; // WORLD_WIDTH / worldH
+  uniform float uTime;
+  uniform vec2 uHeroCenter;   // wpHero world UV
+  uniform vec2 uHeroSpan;     // visible width/height fraction in world UV
+  varying vec2 vUv;
+
+  ${glslCommon}
+
+  // Soft isotropic darkroom optical pair: matte charcoal eclipse disc + counter-shifting silver halo
+  void applyEclipsePair(
+    inout vec3 mono,
+    vec2 uv,
+    vec2 darkCenter,
+    float darkRadius,
+    float darkStrength,
+    vec2 lightCenter,
+    float lightRadius,
+    float lightStrength,
+    float ringStrength,
+    vec2 shiftScale
+  ) {
+    vec2 asp = vec2(uWorldAspect, 1.0);
+
+    // Matte charcoal eclipse disc shifting gently WITH the pointer
+    vec2 dPos = (uv - (darkCenter + uPointer * shiftScale)) * asp;
+    float dDist = length(dPos);
+    float dMask = 1.0 - smoothstep(darkRadius * 0.92, darkRadius * 1.03, dDist);
+    vec3 charcoalEclipse = vec3(0.036, 0.037, 0.044);
+    mono = mix(mono, charcoalEclipse, dMask * darkStrength);
+
+    // Whisper-thin silver aperture ring around the dark disc
+    float rBand = exp(-pow((dDist - darkRadius * 1.005) / max(darkRadius * 0.012, 0.0012), 2.0));
+    mono += vec3(0.76, 0.78, 0.82) * rBand * ringStrength;
+
+    // Luminous misty silver-white disc counter-shifting OPPOSITE the pointer
+    vec2 lPos = (uv - (lightCenter - uPointer * shiftScale * 1.25)) * asp;
+    float lDist = length(lPos);
+    float lMask = 1.0 - smoothstep(lightRadius * 0.84, lightRadius * 1.05, lDist);
+    float lSoft = exp(-pow(lDist / max(lightRadius * 1.15, 0.01), 2.0));
+    vec3 silverMist = vec3(0.68, 0.70, 0.74);
+    // Lift subtly where discs overlap for an authentic darkroom photogram feel
+    mono = mix(mono, max(mono, silverMist * 0.34), lMask * lightStrength);
+    mono += vec3(0.74, 0.76, 0.80) * lSoft * (lightStrength * 0.16);
+    float lRim = exp(-pow((lDist - lightRadius * 0.97) / max(lightRadius * 0.014, 0.0012), 2.0));
+    mono += vec3(0.84, 0.85, 0.88) * lRim * (ringStrength * 0.75);
+  }
+
+  void main() {
+    vec3 base = texture2D(tWorld, clamp(vUv, 0.001, 0.999)).rgb;
+
+    // Strictly neutral monochrome darkroom floor (never pure black, zero warm orange)
+    float baseLum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    vec3 mono = mix(vec3(baseLum), base, 0.05);
+    mono = max(mono, vec3(0.036, 0.037, 0.044));
+
+    // Shared fine emulsion grain so optical circles feel physically printed inside the paper
+    float paperNoise = vnoise(vUv * vec2(780.0, 1750.0)) - 0.5;
+    float breath = sin(uTime * 0.35) * 0.002;
+
+    // 1) Hero eclipse pair (exact rest geometry mirrored in stripAtlas Cell 0 for zero-pop handoff)
+    float heroUnit = min(uHeroSpan.y, uHeroSpan.x * uWorldAspect);
+    vec2 hDarkC = uHeroCenter + vec2(-0.075 * uHeroSpan.x, 0.02 * uHeroSpan.y);
+    vec2 hLightC = uHeroCenter + vec2(-0.24 * uHeroSpan.x, -0.19 * uHeroSpan.y);
+    applyEclipsePair(
+      mono,
+      vUv,
+      hDarkC,
+      heroUnit * (0.43 + breath),
+      0.56,
+      hLightC,
+      heroUnit * 0.31,
+      0.34,
+      0.11,
+      vec2(0.038, 0.020)
+    );
+
+    // 2) About band subtle optical pair (offset right/lower)
+    applyEclipsePair(
+      mono,
+      vUv,
+      vec2(0.76, 0.65),
+      0.095,
+      0.36,
+      vec2(0.24, 0.58),
+      0.072,
+      0.22,
+      0.075,
+      vec2(0.032, 0.016)
+    );
+
+    // 3) Projects band subtle optical pair (framing the film strips calmly)
+    applyEclipsePair(
+      mono,
+      vUv,
+      vec2(0.22, 0.39),
+      0.115,
+      0.34,
+      vec2(0.80, 0.31),
+      0.088,
+      0.20,
+      0.070,
+      vec2(0.034, 0.017)
+    );
+
+    // 4) Contact band quiet optical pair
+    applyEclipsePair(
+      mono,
+      vUv,
+      vec2(0.74, 0.13),
+      0.105,
+      0.36,
+      vec2(0.26, 0.09),
+      0.078,
+      0.22,
+      0.075,
+      vec2(0.032, 0.016)
+    );
+
+    mono += paperNoise * 0.014;
+
+    // Integrate "Andy Sarne" directly into the photographic emulsion & paper tooth
+    if (
+      vUv.x >= uTitleRect.x &&
+      vUv.x <= uTitleRect.z &&
+      vUv.y >= uTitleRect.y &&
+      vUv.y <= uTitleRect.w
+    ) {
+      vec2 tuv = (vUv - uTitleRect.xy) / max(uTitleRect.zw - uTitleRect.xy, vec2(0.0001));
+      vec4 plate = texture2D(tTitlePlate, tuv);
+
+      float tooth = vnoise(vUv * vec2(1100.0, 2400.0));
+      float clump = vnoise(vUv * vec2(320.0, 720.0) + 2.7);
+      float paperTexture = mix(0.88, 1.05, tooth * 0.6 + clump * 0.4);
+
+      vec2 px = vec2(0.0024, 0.0052);
+      float halo = (
+        texture2D(tTitlePlate, tuv + vec2(px.x, 0.0)).a +
+        texture2D(tTitlePlate, tuv - vec2(px.x, 0.0)).a +
+        texture2D(tTitlePlate, tuv + vec2(0.0, px.y)).a +
+        texture2D(tTitlePlate, tuv - vec2(0.0, px.y)).a
+      ) * 0.25;
+
+      float reveal = clamp(uTitleReveal, 0.0, 1.0);
+      mono *= 1.0 - halo * 0.14 * reveal;
+      mono += vec3(0.88, 0.89, 0.90) * halo * 0.05 * reveal;
+
+      float inkStrength = plate.a * reveal * mix(0.90, 0.99, smoothstep(0.03, 0.35, 1.0 - baseLum));
+      vec3 exposedSilver = plate.rgb * paperTexture;
+      vec3 screened = 1.0 - (1.0 - mono) * (1.0 - exposedSilver * 0.90);
+      mono = mix(mono, mix(exposedSilver, screened, 0.22), inkStrength);
+    }
+
+    gl_FragColor = vec4(max(mono, vec3(0.036, 0.037, 0.044)), 1.0);
   }
 `;
 
 export const compositeFrag = /* glsl */ `
   uniform sampler2D tScene;
-  uniform sampler2D tInspect;
-  uniform float uInspect;
-  uniform vec2 uRes;           // device pixels
-  uniform float uPx;           // device pixels per css pixel
+  uniform vec2 uRes;
+  uniform float uPx;
   uniform float uTime;
-  uniform float uExposure;     // fade from black
-  uniform float uBlur;         // 0..1 defocus of the whole picture
-  uniform float uVel;          // horizontal motion, device pixels per frame
-  uniform float uMotion;       // 0 with reduced motion
-  uniform float uWear;         // how much flicker, weave and dust
-  uniform float uLeak;
-  uniform vec2 uLampC;         // centre of the strip in uv
-  uniform sampler2D tAtlas;    // every frame's picture, for the collage behind the strip
-  uniform vec2 uGrid;
-  uniform vec3 uCells;         // which pictures the collage is cut from
-  uniform float uSeed;         // the frame in front; places the cut-outs
-  uniform float uCollage;      // 0..1
-  uniform float uGlitch;       // 0..1, a short burst on every advance
-  uniform vec2 uParallax;
-  uniform float uSharp;        // half the width of the picture in front, in uv: in focus inside it
-  uniform vec4 uQuiet;         // the caption's box in uv (x0, y0, x1, y1): the collage stays out of it
+  uniform float uExposure;
+  uniform float uMotion;
+  uniform float uMode;       // 0 = canister / thread, 1 = running reel, 2 = live continuous canvas
+  uniform vec2 uVelVec;
+  uniform vec2 uLampC;
   varying vec2 vUv;
 
-  ${common}
-
-  float lumAt(float cell, vec2 iuv) {
-    iuv = clamp(iuv, vec2(0.004), vec2(0.996));
-    vec2 c = vec2(mod(cell, uGrid.x), floor(cell / uGrid.x));
-    vec2 auv = vec2((c.x + iuv.x) / uGrid.x, 1.0 - (c.y + 1.0 - iuv.y) / uGrid.y);
-    return dot(texture2D(tAtlas, auv, 1.5).rgb, vec3(0.2126, 0.7152, 0.0722));
-  }
-
-  // Cut-outs of the pictures, as if photocopied and pasted behind the film:
-  // a circle in hard black and white, a scan-lined panel laid over it in difference,
-  // and a rust-tinted negative. Kept dark so the strip and the words stay in front.
-  vec3 collage(vec2 uv, float aspect) {
-    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - uLampC.y) + uParallax * 0.018;
-    float h1 = hash12(vec2(uSeed, 1.37));
-    float h2 = hash12(vec2(uSeed, 7.91));
-    float h3 = hash12(vec2(uSeed, 4.13));
-    float t = uTime * uMotion;
-    float px = 1.4 * uPx / uRes.y;
-    float paper = vnoise(gl_FragCoord.xy / (2.2 * uPx)) - 0.5;
-
-    vec3 col = vec3(0.0);
-
-    // the circle
-    vec2 cc = vec2((h1 - 0.5) * aspect * 0.5, (h2 - 0.5) * 0.18) + 0.012 * vec2(sin(t * 0.13), cos(t * 0.1));
-    float rad = 0.36 + 0.1 * h3;
-    float dc = length(p - cc) - rad;
-    float mc = 1.0 - smoothstep(-px, px, dc);
-    vec2 ciuv = (p - cc) / (rad * 2.2) + 0.5 + vec2(h2 - 0.5, h1 - 0.5) * 0.15;
-    float xerox = smoothstep(0.4, 0.6, lumAt(uCells.x, ciuv) + paper * 0.4);
-    col = mix(col, mix(vec3(0.04, 0.03, 0.022), vec3(0.3, 0.265, 0.215), xerox), mc);
-    // colour fringes where the cut edge was misregistered
-    float e = (2.0 + 5.0 * uGlitch) * uPx / uRes.y;
-    float mr = 1.0 - smoothstep(-px, px, length(p + vec2(e, 0.0) - cc) - rad);
-    float mb = 1.0 - smoothstep(-px, px, length(p - vec2(e, 0.0) - cc) - rad);
-    col += vec3(0.2, 0.06, 0.03) * max(mr - mc, 0.0) + vec3(0.03, 0.07, 0.16) * max(mb - mc, 0.0);
-
-    // the scan-lined panel, above the strip, in difference
-    vec2 ra = vec2(-aspect * 0.2 + (h1 - 0.5) * 0.24 + 0.01 * sin(t * 0.08), 0.31 + 0.04 * h2);
-    vec2 rs = vec2(0.24 + 0.1 * h3, 0.11 + 0.04 * h1);
-    float ma = 1.0 - smoothstep(-px, px, sdRoundBox(p - ra, rs, 0.0));
-    vec2 aiuv = (p - ra) / (rs * 2.0) * vec2(0.8, 0.7) + 0.5 + vec2(h3 - 0.5, 0.15) * 0.2;
-    float lines = 0.5 + 0.5 * sin(gl_FragCoord.y / uPx * 1.9);
-    vec3 panel = vec3(0.24, 0.215, 0.18) * lumAt(uCells.y, aiuv) * (0.35 + 0.65 * lines);
-    col = mix(col, abs(panel - col), ma);
-
-    // the negative, below the strip
-    vec2 rb = vec2(aspect * 0.22 + (h2 - 0.5) * 0.22, -0.335 - 0.03 * h3);
-    vec2 rbs = vec2(0.2 + 0.1 * h1, 0.085 + 0.04 * h2);
-    float mbx = 1.0 - smoothstep(-px, px, sdRoundBox(p - rb, rbs, 0.0));
-    vec2 biuv = (p - rb) / (rbs * 2.0) * vec2(0.7, 0.6) + 0.5;
-    float neg = 1.0 - smoothstep(0.35, 0.65, lumAt(uCells.z, biuv) + paper * 0.3);
-    col = mix(col, vec3(0.2, 0.11, 0.055) * (0.25 + 0.75 * neg), mbx * 0.9);
-
-    // the copier's toner: specks
-    col += step(0.995, hash12(floor(gl_FragCoord.xy / (2.0 * uPx)) + uSeed)) * 0.06 * max(mc, ma);
-    // keep the words readable: the collage sinks away behind the caption
-    vec2 qd = max(max(uQuiet.xy - uv, uv - uQuiet.zw), 0.0) * vec2(aspect, 1.0);
-    float quiet = 1.0 - smoothstep(0.0, 0.09, length(qd));
-    return col * uCollage * (1.0 - 0.82 * quiet);
-  }
+  ${glslCommon}
 
   void main() {
-    float tick = floor(uTime * 18.0) * uMotion; // the projector shows a fresh frame 18 times a second
-    float aspect = uRes.x / uRes.y;
+    float aspect = uRes.x / max(uRes.y, 1.0);
+    float tick = floor(uTime * 24.0);
 
-    // gate weave: the whole picture wanders by a pixel or two
-    vec2 weave = (vec2(vnoise(vec2(tick * 0.41, 1.7)), vnoise(vec2(5.3, tick * 0.33))) - 0.5) * vec2(1.2, 2.2) * uPx * uWear;
-    vec2 uv = vUv + weave / uRes;
+    // Ultra-subtle organic 24fps film gate weave (±0.22px, zero dizziness)
+    vec2 weave = vec2(
+      vnoise(vec2(tick * 0.37, 1.3)) - 0.5,
+      vnoise(vec2(tick * 0.41, 7.9)) - 0.5
+    ) * (0.44 * uPx / max(uRes, vec2(1.0))) * uMotion;
 
-    // glitch: horizontal slices jump sideways for a moment as the film is pulled
-    float gt = floor(uTime * 24.0);
-    float band = floor(vUv.y * 40.0 + hash12(vec2(gt, 0.7)) * 3.0);
-    float hit = step(1.0 - 0.3 * uGlitch, hash12(vec2(band, gt)));
-    float shift = hit * (hash12(vec2(band * 1.7, gt + 3.0)) - 0.5) * 0.085 * uGlitch;
-    uv.x += shift;
+    vec2 uv = clamp(vUv + weave, vec2(0.001), vec2(0.999));
 
-    // depth of field (edges of the drum fall out of focus) plus motion along the strip
-    float edge = smoothstep(uSharp + 0.02, uSharp + 0.32, abs(vUv.x - 0.5));
-    float r = (uBlur * 26.0 + edge * 4.5 + 0.7) * uPx;
-    float rot = hash12(gl_FragCoord.xy) * 6.2831;
-    // fewer taps where the picture is nearly sharp: most of the screen, most of the time
-    int taps = uInspect > 0.01 ? 28 : ((r < 2.2 * uPx && abs(uVel) < 3.0 * uPx) ? 5 : 16);
-    float nt = float(taps);
+    float velMag = length(uVelVec);
     vec4 s = vec4(0.0);
-    for (int i = 0; i < 28; i++) {
-      if (i >= taps) break;
-      float fi = float(i);
-      float a = fi * 2.39996 + rot;
-      vec2 o = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / nt) * r;
-      o.x += uVel * ((fi + 0.5) / nt - 0.5);
-      s += texture2D(tScene, uv + o / uRes);
-    }
-    s /= nt;
-    // the colour records slip apart while it jumps
-    float split = (2.0 + 9.0 * uGlitch) * uPx * step(0.01, uGlitch) / uRes.x;
-    s.r = mix(s.r, texture2D(tScene, uv + vec2(split, 0.0)).r, min(1.0, uGlitch * 1.6));
-    s.b = mix(s.b, texture2D(tScene, uv - vec2(split, 0.0)).b, min(1.0, uGlitch * 1.6));
-
-    // halation: bright areas bleed red into their surroundings
-    float glow = 0.0;
-    for (int i = 0; i < 4; i++) {
-      float a = float(i) * 1.5708 + rot * 0.25;
-      glow += dot(texture2D(tScene, uv + vec2(cos(a), sin(a)) * 11.0 * uPx / uRes).rgb, vec3(0.3, 0.55, 0.15));
-    }
-    glow *= 0.25;
-
-    // the lamp behind the film
-    vec2 p = (vUv - uLampC) * vec2(aspect, 1.0);
-    float lamp = exp(-dot(p * vec2(0.6, 1.55), p * vec2(0.6, 1.55)) * 2.4);
-    vec3 bg = vec3(0.028, 0.02, 0.014) + vec3(0.21, 0.135, 0.065) * lamp; // a tungsten lamp: warm, yellow-amber
-    // the collage only shows where the film doesn't cover it
-    if (s.a < 0.995) bg += collage(uv, aspect);
-    vec3 col = s.rgb + bg * (1.0 - s.a);
-    col += vec3(0.9, 0.55, 0.22) * max(glow - 0.28, 0.0) * 0.5;
-
-    // light leak while the roll comes in
-    vec2 lq = (vUv - vec2(1.04 - (1.0 - uLeak) * 0.12, 0.62)) * vec2(aspect * 0.55, 1.0);
-    col += vec3(0.75, 0.42, 0.14) * exp(-dot(lq, lq) * 3.0) * uLeak;
-
-    // a slice that jumped catches the light; scan lines show through while it settles
-    col += hit * step(0.8, hash12(vec2(band, gt + 9.0))) * 0.07 * uGlitch;
-    col *= 1.0 - 0.14 * uGlitch * (0.5 + 0.5 * sin(gl_FragCoord.y / uPx * 2.1));
-
-    // flicker of the lamp
-    col *= 1.0 + (vnoise(vec2(tick * 0.83, 3.1)) - 0.5) * 0.07 * uWear * uMotion;
-
-    // dust on the film: dark specks, a different set every frame
-    vec2 cellSize = vec2(uRes.y / 9.0);
-    vec2 cid = floor(gl_FragCoord.xy / cellSize);
-    float pick = hash12(cid + tick * 17.31);
-    if (pick > 0.986) {
-      vec2 c = (cid + 0.2 + 0.6 * vec2(hash12(cid + tick), hash12(cid - tick))) * cellSize;
-      float rad = (0.7 + 1.9 * hash12(cid * 1.7 + tick)) * uPx;
-      float d = length(gl_FragCoord.xy - c);
-      col *= 1.0 - (1.0 - smoothstep(rad * 0.4, rad, d)) * 0.55 * uWear;
-    }
-    // a thin scratch that runs for a few frames now and then
-    float sTick = floor(tick / 5.0);
-    if (hash12(vec2(sTick, 4.2)) > 0.72) {
-      float sxp = (0.1 + 0.8 * hash12(vec2(sTick, 8.9))) * uRes.x + (hash12(vec2(tick, 2.0)) - 0.5) * 3.0 * uPx;
-      float line = 1.0 - smoothstep(0.0, 1.0 * uPx, abs(gl_FragCoord.x - sxp));
-      line *= 0.5 + 0.5 * vnoise(vec2(gl_FragCoord.y / (40.0 * uPx), sTick));
-      col += vec3(0.14, 0.13, 0.12) * line * uWear;
-    }
-
-    // grain, strongest in the mid-tones, refreshed with each projected frame
-    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    float g = vnoise(gl_FragCoord.xy / (1.35 * uPx) + vec2(tick * 37.1, tick * 11.7)) - 0.5;
-    g += (hash12(gl_FragCoord.xy + tick * 3.1) - 0.5) * 0.5;
-    col += g * (0.035 + 0.11 * lum * (1.0 - lum)) * 1.15;
-
-    // vignette of the projection
-    vec2 vq = (vUv - 0.5) * vec2(aspect * 0.78, 1.0);
-    float vig = mix(0.22, 1.0, smoothstep(1.05, 0.2, length(vq)));
-    col *= vig;
-    col *= mix(1.0, 0.48, uInspect);
-
-    if (uInspect > 0.001) {
-      vec2 iuv = mix(uv, vUv, uInspect);
-      vec4 insp = texture2D(tInspect, iuv);
-      float sh = 0.0;
-      vec2 sOff = vec2(0.0, -14.0 * uInspect) * uPx / uRes;
-      float sr = 18.0 * uInspect * uPx;
-      for (int j = 0; j < 4; j++) {
-        float a = float(j) * 1.5708 + 0.7854;
-        sh += texture2D(tInspect, iuv + sOff + vec2(cos(a), sin(a)) * sr / uRes).a;
+    if (velMag > 0.006 && uMotion > 0.5) {
+      vec2 stepUv = uVelVec;
+      const int TAPS = 7;
+      for (int i = 0; i < TAPS; i++) {
+        float t = (float(i) / float(TAPS - 1)) - 0.5;
+        s += texture2D(tScene, clamp(uv + stepUv * t, 0.001, 0.999));
       }
-      sh *= 0.25;
-      col *= 1.0 - sh * 0.45 * uInspect * (1.0 - insp.a);
-      float inspVig = mix(vig, mix(0.92, 1.0, smoothstep(1.18, 0.3, length(vq))), uInspect);
-      vec3 inspCol = insp.rgb * inspVig + vec3(g * 0.022 * insp.a);
-      col = col * (1.0 - insp.a) + inspCol;
+      s /= float(TAPS);
+    } else {
+      s = texture2D(tScene, uv);
     }
 
-    col = max(col, 0.0) * uExposure;
+    // Neutral darkroom charcoal backdrop (zero orange)
+    vec3 bg = vec3(0.036, 0.037, 0.044);
+    if (uMode < 1.5) {
+      vec2 p = (vUv - uLampC) * vec2(aspect, 1.0);
+      float lamp = exp(-dot(p * vec2(0.76, 1.25), p * vec2(0.76, 1.25)) * 2.25);
+      float wideHalo = exp(-dot(p * vec2(0.42, 0.68), p * vec2(0.42, 0.68)) * 1.3);
+      bg += vec3(0.095, 0.098, 0.106) * lamp;
+      bg += vec3(0.032, 0.033, 0.038) * wideHalo;
+    }
+
+    vec3 col = s.rgb + bg * (1.0 - s.a);
+
+    // Subtle neutral optical highlight halation
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    if (lum > 0.66) {
+      vec2 hOff = (4.5 * uPx) / max(uRes, vec2(1.0));
+      float hSum = (
+        dot(texture2D(tScene, clamp(uv + vec2(hOff.x, 0.0), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722)) +
+        dot(texture2D(tScene, clamp(uv - vec2(hOff.x, 0.0), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722)) +
+        dot(texture2D(tScene, clamp(uv + vec2(0.0, hOff.y), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722)) +
+        dot(texture2D(tScene, clamp(uv - vec2(0.0, hOff.y), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722))
+      ) * 0.25;
+      col += vec3(0.90, 0.91, 0.93) * max(hSum - 0.64, 0.0) * 0.14;
+    }
+
+    // Gentle analog matte charcoal toe & rolloff
+    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 film = mix(vec3(l), col, 0.10);
+    film = film / (film + 0.085) * 0.94 + 0.022;
+    col = mix(col, film, 0.14);
+
+    // Living 24fps 2-octave silver-halide emulsion grain
+    float gFine = hash12(gl_FragCoord.xy + vec2(tick * 19.37, tick * 43.11)) - 0.5;
+    float gMid = vnoise(gl_FragCoord.xy / max(1.3 * uPx, 1.0) + vec2(tick * 31.7, tick * 13.3)) - 0.5;
+    float gCoarse = vnoise(gl_FragCoord.xy / max(2.8 * uPx, 1.0) + vec2(tick * 11.9, tick * 27.1)) - 0.5;
+    float organicGrain = gFine * 0.44 + gMid * 0.36 + gCoarse * 0.20;
+    float grainWeight = mix(0.84, 0.48, smoothstep(0.55, 0.95, lum));
+    float grainAmp = mix(0.062, 0.080, step(0.5, uMode));
+    col += organicGrain * grainAmp * grainWeight;
+
+    // Rare subtle darkroom dust speck
+    if (uMotion > 0.5) {
+      vec2 cellSize = vec2(max(uRes.y / 6.5, 64.0));
+      vec2 cid = floor(gl_FragCoord.xy / cellSize);
+      if (hash12(cid + tick * 17.3) > 0.995) {
+        vec2 c = (cid + 0.2 + 0.6 * vec2(hash12(cid + tick), hash12(cid - tick))) * cellSize;
+        float rad = (0.65 + 1.1 * hash12(cid * 1.7 + tick)) * uPx;
+        float d = length(gl_FragCoord.xy - c);
+        col *= 1.0 - (1.0 - smoothstep(rad * 0.3, rad, d)) * 0.30;
+      }
+      col *= 1.0 + (vnoise(vec2(tick * 0.58, 2.3)) - 0.5) * 0.032;
+    }
+
+    // Soft darkroom vignette (identical between uMode=1 and uMode=2 for zero-pop transition)
+    vec2 vq = (vUv - 0.5) * vec2(aspect * 0.78, 1.0);
+    float vig = mix(uMode < 0.5 ? 0.52 : 0.82, 1.0, smoothstep(1.08, 0.24, length(vq)));
+    col *= vig;
+
+    col = max(col * uExposure, vec3(0.036, 0.037, 0.044) * step(0.01, uExposure));
     gl_FragColor = vec4(col, 1.0);
   }
 `;
