@@ -106,6 +106,27 @@ a:focus-visible {
   background: var(--bg);
 }
 
+.v2-app.is-color {
+  --ink: #E6F0F2;
+  --highlight: #F2FAFC;
+  --muted: #A9BEC4;
+  --hairline: rgba(154, 206, 218, 0.24);
+}
+
+.v2-app.is-color .v2-progress-fill {
+  background: #8AC8D4;
+}
+
+.v2-app.is-color .v2-link.is-current,
+.v2-app.is-color .v2-link:hover:not(:disabled) {
+  color: #F2FAFC;
+  text-decoration-color: rgba(138, 200, 212, 0.85);
+}
+
+.v2-app.is-color .v2-stack__item svg {
+  color: #8AC8D4;
+}
+
 .v2-app.phase-live {
   user-select: text;
   -webkit-user-select: text;
@@ -147,7 +168,7 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* Bare unboxed top bar */
+/* Bare unboxed top bar — zero dark backdrop shadow, smooth subtle typographic glide on scroll */
 .v2-topbar {
   position: fixed;
   top: 0;
@@ -158,19 +179,23 @@ a:focus-visible {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  padding: 8px var(--pad) 20px;
+  padding: 12px var(--pad);
   pointer-events: none;
-  transition: opacity 200ms ease, background 260ms ease;
+  opacity: 0.96;
+  transform: translateY(0);
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .v2-topbar.is-scrolled {
-  background: linear-gradient(
-    to bottom,
-    rgba(10, 10, 12, 0.94) 0%,
-    rgba(10, 10, 12, 0.78) 54%,
-    rgba(10, 10, 12, 0) 100%
-  );
-  padding-bottom: 26px;
+  opacity: 0.84;
+  transform: translateY(-2px);
+}
+
+.v2-topbar:hover {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .v2-app.has-lightbox .v2-topbar,
@@ -512,18 +537,40 @@ a:focus-visible {
   will-change: transform;
 }
 
-/* Single unbroken continuous 35mm acetate strip housing all 7 uniform frames */
+/* Single unbroken continuous textured 35mm celluloid acetate strip housing all 7 uniform frames */
 .v2-strip-tape {
   display: inline-flex;
   flex-direction: column;
-  background: var(--acetate);
-  border-top: 1px solid rgba(232, 232, 228, 0.09);
-  border-bottom: 1px solid rgba(232, 232, 228, 0.09);
-  box-shadow: 0 22px 54px rgba(10, 10, 12, 0.5);
+  background-color: var(--acetate);
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.06) 0%,
+      rgba(255, 255, 255, 0.01) 18%,
+      rgba(10, 10, 12, 0.22) 50%,
+      rgba(255, 255, 255, 0.015) 84%,
+      rgba(255, 255, 255, 0.05) 100%
+    ),
+    var(--acetate-tex);
+  background-size: 100% 100%, 340px 170px;
+  background-repeat: no-repeat, repeat;
+  border-top: 1px solid rgba(232, 232, 228, 0.14);
+  border-bottom: 1px solid rgba(232, 232, 228, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(10, 10, 12, 0.72),
+    0 24px 58px rgba(10, 10, 12, 0.56);
+  transition: border-color 480ms ease var(--wave-delay, 0ms);
+}
+
+.v2-app.is-color .v2-strip-tape,
+.v2-app.is-color .v2-film {
+  border-top-color: rgba(138, 200, 212, 0.24);
+  border-bottom-color: rgba(138, 200, 212, 0.2);
 }
 
 .v2-strip-rail {
-  padding-block: 7px;
+  padding-block: 10px;
   padding-inline: 12px;
 }
 
@@ -539,22 +586,7 @@ a:focus-visible {
   width: var(--frame-w);
   display: flex;
   flex-direction: column;
-  gap: 6px;
   text-align: left;
-}
-
-.v2-strip-cell__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-inline: 2px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: rgba(216, 216, 210, 0.58);
-  line-height: 1;
 }
 
 .v2-strip-cell__gate {
@@ -563,6 +595,9 @@ a:focus-visible {
   aspect-ratio: 16 / 10;
   overflow: hidden;
   background: #0F1013;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(10, 10, 12, 0.7);
 }
 
 .v2-strip-captions {
@@ -591,28 +626,43 @@ a:focus-visible {
 }
 
 /* ==========================================================================
-   Shared 35mm Film Frame Styling (used in Viewer & Contact Blog Preview)
+   Shared Textured 35mm Film Frame Styling (used in Viewer & Contact Blog Preview)
    ========================================================================== */
 .v2-film {
   width: 100%;
-  background: var(--acetate);
-  border-top: 1px solid rgba(232, 232, 228, 0.08);
-  border-bottom: 1px solid rgba(232, 232, 228, 0.08);
+  background-color: var(--acetate);
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.06) 0%,
+      rgba(255, 255, 255, 0.01) 18%,
+      rgba(10, 10, 12, 0.22) 50%,
+      rgba(255, 255, 255, 0.015) 84%,
+      rgba(255, 255, 255, 0.05) 100%
+    ),
+    var(--acetate-tex);
+  background-size: 100% 100%, 340px 170px;
+  background-repeat: no-repeat, repeat;
+  border-top: 1px solid rgba(232, 232, 228, 0.14);
+  border-bottom: 1px solid rgba(232, 232, 228, 0.12);
   padding-inline: 8px;
-  box-shadow: 0 18px 42px rgba(10, 10, 12, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(10, 10, 12, 0.72),
+    0 18px 44px rgba(10, 10, 12, 0.48);
+  transition: border-color 480ms ease var(--wave-delay, 0ms);
 }
 
 .v2-film__rail {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-block: 5px;
+  padding-block: 9px;
 }
 
 .v2-film__sprockets {
   height: 9px;
   width: 100%;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='9' viewBox='0 0 26 9'%3E%3Crect x='7' y='1' width='12' height='7' rx='2' fill='%230A0A0C' fill-opacity='0.82' stroke='%23E8E8E4' stroke-opacity='0.14' stroke-width='0.6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='9' viewBox='0 0 26 9'%3E%3Crect x='7' y='1' width='12' height='7' rx='2' fill='%230A0A0C' fill-opacity='0.88' stroke='%23E8E8E4' stroke-opacity='0.18' stroke-width='0.65'/%3E%3C/svg%3E");
   background-repeat: repeat-x;
   background-position: left center;
 }
@@ -629,6 +679,7 @@ a:focus-visible {
   text-transform: uppercase;
   color: rgba(216, 216, 210, 0.56);
   line-height: 1;
+  transition: color 480ms ease var(--wave-delay, 0ms);
 }
 
 .v2-film__ticks {
@@ -651,6 +702,9 @@ a:focus-visible {
   aspect-ratio: 16 / 10;
   overflow: hidden;
   background: #0F1013;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(10, 10, 12, 0.7);
 }
 
 .v2-plate__img {
@@ -660,7 +714,17 @@ a:focus-visible {
   object-position: center top;
   display: block;
   filter: grayscale(66%) contrast(1.06) brightness(0.84);
-  transition: filter 340ms ease, transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    filter 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--wave-delay, 0ms),
+    transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v2-app.is-color .v2-plate__img {
+  filter: grayscale(0%) saturate(1.12) contrast(1.04) brightness(0.98);
+}
+
+.v2-app.is-color .v2-lightbox__img {
+  filter: grayscale(0%) saturate(1.1) contrast(1.04);
 }
 
 .v2-plate__img--contain {

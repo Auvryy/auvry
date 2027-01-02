@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   flashFrames,
   projects,
@@ -16,7 +16,11 @@ import { ProjectLightbox } from './components/ProjectLightbox';
 
 type ActiveZone = 'hero' | 'about' | 'work' | 'contact';
 
+const INTERACTIVE_SELECTOR =
+  'a, button, input, textarea, select, video, [role="button"], .v2-strip-cell, .v2-strip-caption-btn, .v2-blog-preview, .v2-lightbox';
+
 export default function App() {
+  const appRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<V2Engine | null>(null);
   const soundRef = useRef<Sound | null>(null);
@@ -32,6 +36,12 @@ export default function App() {
   const holdDownAtRef = useRef<number>(0);
   const phaseRef = useRef<EnginePhase>('loading');
   const lightboxOpenRef = useRef<boolean>(false);
+  const colorModeRef = useRef<boolean>(false);
+
+  // Smooth scroll refs (shared between wheel damper, nav jumps, and rAF strip damper)
+  const wheelTargetYRef = useRef<number>(0);
+  const wheelActiveRef = useRef<boolean>(false);
+  const smoothStripRef = useRef<number>(0);
 
   const [phase, setPhase] = useState<EnginePhase>('loading');
   const [loadPct, setLoadPct] = useState(0);
@@ -41,10 +51,12 @@ export default function App() {
   const [activeZone, setActiveZone] = useState<ActiveZone>('hero');
   const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
+  const [colorMode, setColorMode] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   phaseRef.current = phase;
   lightboxOpenRef.current = lightboxIdx !== null;
+  colorModeRef.current = colorMode;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -71,6 +83,9 @@ export default function App() {
           setNudgeHold(false);
         }
         if (nextPhase === 'live') {
+          wheelActiveRef.current = false;
+          wheelTargetYRef.current = 0;
+          smoothStripRef.current = 0;
           window.scrollTo({ top: 0, behavior: 'auto' });
         }
       },
@@ -103,11 +118,17 @@ export default function App() {
     window.addEventListener('pointerleave', onPointerLeave, { passive: true });
 
     (window as unknown as {
-      __auvryV2?: { skip: () => void; replay: () => void; phase: () => EnginePhase };
+      __auvryV2?: {
+        skip: () => void;
+        replay: () => void;
+        phase: () => EnginePhase;
+        colorMode: () => boolean;
+      };
     }).__auvryV2 = {
       skip: () => engine.skipIntro(),
       replay: () => engine.replay(),
       phase: () => phaseRef.current,
+      colorMode: () => colorModeRef.current,
     };
 
     return () => {
@@ -201,14 +222,104 @@ export default function App() {
     };
   }, [phase]);
 
-  // Exact 1:1 scroll lock: Down (Hero -> About) -> Sticky Sideways 35mm Film Strip -> Down (Contact)
+  // Click anywhere in FREE SPACE (outside links/buttons/cards) to expand radial Color Mode wave
+  useEffect(() => {
+    if (phase !== 'live') return;
+
+    let downX = 0;
+    let downY = 0;
+    let downTime = 0;
+    let downEligible = false;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (lightboxOpenRef.current) {
+        downEligible = false;
+        return;
+      }
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        downEligible = false;
+        return;
+      }
+      const target = e.target as Element | null;
+      if (target && target.closest(INTERACTIVE_SELECTOR)) {
+        downEligible = false;
+        return;
+      }
+      downEligible = true;
+      downX = e.clientX;
+      downY = e.clientY;
+      downTime = performance.now();
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!downEligible || lightboxOpenRef.current) return;
+      downEligible = false;
+
+      const target = e.target as Element | null;
+      if (target && target.closest(INTERACTIVE_SELECTOR)) return;
+
+      // Ignore drags, scrolls, or text selections
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      const elapsed = performance.now() - downTime;
+      const sel = window.getSelection()?.toString().trim() ?? '';
+      if (moved > 8 || elapsed > 550 || sel.length > 0) return;
+
+      const cx = e.clientX;
+      const cy = e.clientY;
+      const nextColor = !colorModeRef.current;
+
+      // Compute exact per-element wave arrival delay so project frames & acetate bloom right as the GPU ring crosses them!
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      const maxDist = Math.max(
+        1,
+        Math.hypot(Math.max(cx, vw - cx), Math.max(cy, vh - cy)),
+      );
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const waveTargets = appRef.current?.querySelectorAll<HTMLElement>(
+        '.v2-strip-cell, .v2-blog-preview, .v2-strip-tape, .v2-film',
+      );
+      waveTargets?.forEach((el) => {
+        if (reduced) {
+          el.style.setProperty('--wave-delay', '0ms');
+          return;
+        }
+        const r = el.getBoundingClientRect();
+        const ex = r.left + r.width * 0.5;
+        const ey = r.top + r.height * 0.5;
+        const dist = Math.hypot(ex - cx, ey - cy);
+        const delayMs = Math.round(Math.min(1, dist / maxDist) * 520);
+        el.style.setProperty('--wave-delay', `${delayMs}ms`);
+      });
+
+      void soundRef.current?.unlock();
+      soundRef.current?.click(nextColor ? 0.52 : 0.42, 0, nextColor ? 0 : 1);
+      engineRef.current?.triggerColorWave(cx, cy, nextColor);
+      setColorMode(nextColor);
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [phase]);
+
+  // Silky-smooth inertial scroll + 1:1 damped horizontal 35mm film-strip & WebGL camera sync
   useEffect(() => {
     if (phase !== 'live') {
       engineRef.current?.setCameraPixels(0, 0);
       return;
     }
 
-    const measureAndSync = () => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let rafLoop = 0;
+    let lastTime = performance.now() / 1000;
+    let lastProgrammaticY = window.scrollY;
+    wheelTargetYRef.current = window.scrollY;
+
+    const measure = () => {
       const runway = workRunwayRef.current;
       const vp = stripViewportRef.current;
       const track = stripTrackRef.current;
@@ -225,7 +336,10 @@ export default function App() {
         const workTopY = runway.offsetTop;
         const aboutCenterY = about.offsetTop + about.offsetHeight * 0.5 - window.innerHeight * 0.5;
         const contactCenterY =
-          workTopY + (contact.offsetTop - (workTopY + maxShiftXRef.current)) + contact.offsetHeight * 0.5 - window.innerHeight * 0.5;
+          workTopY +
+          (contact.offsetTop - (workTopY + maxShiftXRef.current)) +
+          contact.offsetHeight * 0.5 -
+          window.innerHeight * 0.5;
         engineRef.current?.setLayoutMetrics({
           aboutCenterY,
           workTopY,
@@ -233,11 +347,61 @@ export default function App() {
           contactCenterY,
         });
       }
-
-      syncScroll();
     };
 
-    const syncScroll = () => {
+    // Smooth wheel damper (non-hijacking: cancels immediately on scrollbar drag, touch, or nav jump)
+    const onWheel = (e: WheelEvent) => {
+      if (reducedMotion || lightboxOpenRef.current || e.ctrlKey) return;
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxScroll <= 0) return;
+
+      e.preventDefault();
+      let delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (e.deltaMode === 1) delta *= 34;
+      else if (e.deltaMode === 2) delta *= window.innerHeight * 0.85;
+
+      if (!wheelActiveRef.current) {
+        wheelTargetYRef.current = window.scrollY;
+        wheelActiveRef.current = true;
+      }
+      wheelTargetYRef.current = Math.max(0, Math.min(maxScroll, wheelTargetYRef.current + delta));
+    };
+
+    const cancelWheel = () => {
+      wheelActiveRef.current = false;
+      wheelTargetYRef.current = window.scrollY;
+    };
+
+    const onNativeScroll = () => {
+      // Detect external scrollbar drag / programmatic scrollTo -> cancel wheel chase immediately
+      if (wheelActiveRef.current && Math.abs(window.scrollY - lastProgrammaticY) > 6) {
+        wheelActiveRef.current = false;
+        wheelTargetYRef.current = window.scrollY;
+      }
+    };
+
+    const tickScroll = () => {
+      rafLoop = requestAnimationFrame(tickScroll);
+      const now = performance.now() / 1000;
+      const dt = Math.min(0.05, Math.max(0.001, now - lastTime));
+      lastTime = now;
+
+      // 1) Smoothly glide window.scrollY toward wheelTargetY when desktop mouse/trackpad scrolling
+      if (wheelActiveRef.current && !lightboxOpenRef.current) {
+        const curY = window.scrollY;
+        const diff = wheelTargetYRef.current - curY;
+        if (Math.abs(diff) < 0.6) {
+          lastProgrammaticY = wheelTargetYRef.current;
+          window.scrollTo(0, wheelTargetYRef.current);
+          wheelActiveRef.current = false;
+        } else {
+          const nextY = curY + diff * (1 - Math.exp(-dt * 8.5));
+          lastProgrammaticY = nextY;
+          window.scrollTo(0, nextY);
+        }
+      }
+
+      // 2) Compute exact runway progress and critically damp the horizontal 35mm film strip
       const runway = workRunwayRef.current;
       const track = stripTrackRef.current;
       const about = aboutRef.current;
@@ -254,34 +418,45 @@ export default function App() {
         const fade = Math.max(0, 1 - Math.max(0, (p - 0.015) / 0.07));
         scrollCueRef.current.style.opacity = fade.toFixed(3);
       }
-      setIsScrolled(y > 40);
+      setIsScrolled((prev) => {
+        const next = y > 40;
+        return prev === next ? prev : next;
+      });
 
       const runwayTop = runway?.offsetTop ?? window.innerHeight * 2;
       const maxShift = maxShiftXRef.current;
       const runwayEnd = runwayTop + maxShift;
 
-      let camX = 0;
+      let targetShift = 0;
       let camY = y;
-      let stripShift = 0;
 
       if (y <= runwayTop) {
-        stripShift = 0;
-        camX = 0;
+        targetShift = 0;
         camY = y;
       } else if (y < runwayEnd) {
-        stripShift = y - runwayTop;
-        camX = stripShift;
+        targetShift = y - runwayTop;
         camY = runwayTop;
       } else {
-        stripShift = maxShift;
-        camX = maxShift;
+        targetShift = maxShift;
         camY = runwayTop + (y - runwayEnd);
       }
 
+      // Silky cinema-reel damping on horizontal strip (1:1 synced with WebGL camera X!)
+      if (reducedMotion) {
+        smoothStripRef.current = targetShift;
+      } else {
+        const kStrip = 1 - Math.exp(-dt * 10.5);
+        smoothStripRef.current += (targetShift - smoothStripRef.current) * kStrip;
+        if (Math.abs(targetShift - smoothStripRef.current) < 0.25) {
+          smoothStripRef.current = targetShift;
+        }
+      }
+
+      const stripShift = smoothStripRef.current;
       if (track) {
         track.style.transform = `translate3d(${(-stripShift).toFixed(1)}px, 0, 0)`;
       }
-      engineRef.current?.setCameraPixels(camX, camY);
+      engineRef.current?.setCameraPixels(stripShift, camY);
 
       if (maxShift > 1) {
         const frac = Math.max(0, Math.min(1, stripShift / maxShift));
@@ -297,52 +472,76 @@ export default function App() {
       setActiveZone((prev) => (prev === nextZone ? prev : nextZone));
     };
 
-    const rafId = requestAnimationFrame(measureAndSync);
-    window.addEventListener('scroll', syncScroll, { passive: true });
-    window.addEventListener('resize', measureAndSync, { passive: true });
+    const initRaf = requestAnimationFrame(() => {
+      measure();
+      tickScroll();
+    });
 
-    const ro = new ResizeObserver(measureAndSync);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('scroll', onNativeScroll, { passive: true });
+    window.addEventListener('touchstart', cancelWheel, { passive: true });
+    window.addEventListener('keydown', cancelWheel, { passive: true });
+    window.addEventListener('resize', measure, { passive: true });
+
+    const ro = new ResizeObserver(measure);
     if (stripTrackRef.current) ro.observe(stripTrackRef.current);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      cancelAnimationFrame(initRaf);
+      cancelAnimationFrame(rafLoop);
       ro.disconnect();
-      window.removeEventListener('scroll', syncScroll);
-      window.removeEventListener('resize', measureAndSync);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('scroll', onNativeScroll);
+      window.removeEventListener('touchstart', cancelWheel);
+      window.removeEventListener('keydown', cancelWheel);
+      window.removeEventListener('resize', measure);
     };
   }, [phase]);
 
   const scrollToSection = useCallback((zone: ActiveZone) => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const behavior: ScrollBehavior = reduced ? 'auto' : 'smooth';
     soundRef.current?.click(0.45, 0, 1);
-    if (zone === 'hero') {
-      window.scrollTo({ top: 0, behavior });
+
+    let targetY = 0;
+    if (zone !== 'hero') {
+      const target =
+        zone === 'about'
+          ? aboutRef.current
+          : zone === 'work'
+            ? workRunwayRef.current
+            : contactRef.current;
+      if (!target) return;
+      targetY = target.offsetTop;
+    }
+
+    if (reduced) {
+      wheelActiveRef.current = false;
+      window.scrollTo({ top: targetY, behavior: 'auto' });
       return;
     }
-    const target =
-      zone === 'about'
-        ? aboutRef.current
-        : zone === 'work'
-          ? workRunwayRef.current
-          : contactRef.current;
-    if (target) {
-      window.scrollTo({ top: target.offsetTop, behavior });
-    }
+    wheelTargetYRef.current = targetY;
+    wheelActiveRef.current = true;
   }, []);
 
-  const stepFilmStrip = useCallback((delta: number) => {
-    const runway = workRunwayRef.current;
-    if (!runway || maxShiftXRef.current <= 0) return;
-    const nextIdx = Math.max(0, Math.min(projects.length - 1, activeFrameIdx + delta));
-    const targetShift = (nextIdx / Math.max(1, projects.length - 1)) * maxShiftXRef.current;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    soundRef.current?.click(0.48, 0, delta > 0 ? 0 : 1);
-    window.scrollTo({
-      top: Math.round(runway.offsetTop + targetShift),
-      behavior: reduced ? 'auto' : 'smooth',
-    });
-  }, [activeFrameIdx]);
+  const stepFilmStrip = useCallback(
+    (delta: number) => {
+      const runway = workRunwayRef.current;
+      if (!runway || maxShiftXRef.current <= 0) return;
+      const nextIdx = Math.max(0, Math.min(projects.length - 1, activeFrameIdx + delta));
+      const targetShift = (nextIdx / Math.max(1, projects.length - 1)) * maxShiftXRef.current;
+      const targetY = Math.round(runway.offsetTop + targetShift);
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      soundRef.current?.click(0.48, 0, delta > 0 ? 0 : 1);
+      if (reduced) {
+        wheelActiveRef.current = false;
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+      } else {
+        wheelTargetYRef.current = targetY;
+        wheelActiveRef.current = true;
+      }
+    },
+    [activeFrameIdx],
+  );
 
   const toggleSound = useCallback(async () => {
     const sound = soundRef.current;
@@ -363,6 +562,8 @@ export default function App() {
   const handleReplay = useCallback(() => {
     void soundRef.current?.unlock();
     setLightboxIdx(null);
+    setColorMode(false);
+    wheelActiveRef.current = false;
     window.scrollTo({ top: 0, behavior: 'auto' });
     engineRef.current?.replay();
   }, []);
@@ -372,6 +573,7 @@ export default function App() {
     if (idx >= 0) {
       void soundRef.current?.unlock();
       soundRef.current?.click(0.62, 0, 0);
+      wheelActiveRef.current = false;
       setLightboxIdx(idx);
     }
   }, []);
@@ -412,8 +614,16 @@ export default function App() {
   const activeLightboxProject = lightboxIdx !== null ? projects[lightboxIdx] ?? null : null;
   const isLightboxOpen = activeLightboxProject !== null;
 
+  const acetateStyle = {
+    '--acetate-tex': `url("${import.meta.env.BASE_URL}frames/film-acetate.webp")`,
+  } as CSSProperties;
+
   return (
-    <div className={`v2-app phase-${phase}${isLightboxOpen ? ' has-lightbox' : ''}`}>
+    <div
+      ref={appRef}
+      style={acetateStyle}
+      className={`v2-app phase-${phase}${isLightboxOpen ? ' has-lightbox' : ''}${colorMode ? ' is-color' : ''}`}
+    >
       <canvas ref={canvasRef} className="v2-canvas" aria-hidden="true" />
 
       <h1 className="sr-only">
@@ -510,10 +720,8 @@ export default function App() {
       {phase === 'live' && (
         <>
           <main className="v2-flow" aria-hidden={isLightboxOpen}>
-            {/* 1. Full-viewport Hero ("Andy Sarne" + separated eclipse, moon, and fern) */}
             <div className="v2-hero-spacer" aria-hidden="true" />
 
-            {/* 2. About & Stack — locked 1:1 to darkroom background (torn strip, reeds, leaf print) */}
             <section ref={aboutRef} id="about" className="v2-section v2-section--about" aria-label="About and stack">
               <div className="v2-about">
                 <h2 className="v2-section-title">About</h2>
@@ -530,7 +738,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* 3. Selected Work — pins on screen & scrolls SIDEWAYS as one continuous 35mm camera tape */}
             <section ref={workRunwayRef} id="work" className="v2-work-runway" aria-label="Selected work">
               <div className="v2-work-sticky">
                 <div className="v2-work-head">
@@ -563,7 +770,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Continuous unbroken horizontal 35mm camera-tape carousel */}
                 <div ref={stripViewportRef} className="v2-strip-viewport">
                   <div ref={stripTrackRef} className="v2-strip-track">
                     <div className="v2-strip-tape">
@@ -580,23 +786,12 @@ export default function App() {
                             onClick={() => openProject(project)}
                             tabIndex={isLightboxOpen ? -1 : 0}
                           >
-                            <div className="v2-strip-cell__meta" aria-hidden="true">
-                              <span>AUVRY 400</span>
-                              <span className="v2-film__ticks" />
-                              <span>{project.frameCode}</span>
-                            </div>
-
                             <div className="v2-strip-cell__gate">
                               <img
                                 src={project.image}
                                 alt={`${project.title} screenshot`}
                                 className={`v2-plate__img${project.id === 'snarx' ? ' v2-plate__img--contain' : ''}`}
                               />
-                            </div>
-
-                            <div className="v2-strip-cell__meta v2-strip-cell__meta--bottom" aria-hidden="true">
-                              <span>{project.frameCode}</span>
-                              <span>MONO · 35MM</span>
                             </div>
                           </button>
                         ))}
@@ -607,7 +802,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Uniform captions locked directly under each 35mm frame */}
                     <div className="v2-strip-captions">
                       {projects.map((project) => (
                         <button
@@ -627,7 +821,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* 4. Contact & Clickable Blog Preview — resumes strictly downward 1:1 after the tape ends */}
             <section ref={contactRef} id="contact" className="v2-section v2-section--contact" aria-label="Contact and journal">
               <div className="v2-contact-grid">
                 <div className="v2-contact">
@@ -680,7 +873,7 @@ export default function App() {
                   className="v2-blog-preview"
                   tabIndex={isLightboxOpen ? -1 : 0}
                 >
-                  <FilmFrame code="BLOG" label="SARNE JOURNAL">
+                  <FilmFrame>
                     <img
                       src={site.blog.image}
                       alt={`${site.blog.title} — ${site.blog.subtitle}`}

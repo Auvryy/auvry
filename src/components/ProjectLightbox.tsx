@@ -73,7 +73,7 @@ export function ProjectLightbox({
       </div>
 
       <div key={project.id} className="v2-lightbox__body">
-        <FilmFrame code={project.frameCode} variant="viewer" className="v2-lightbox__film">
+        <FilmFrame variant="viewer" className="v2-lightbox__film">
           {project.video ? (
             <video
               key={project.id}
