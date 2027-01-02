@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { createCanister, type Canister } from './canister';
-import { compositeFrag, fullscreenVert, stripFrag, stripVert, worldFrag, worldVert } from './shaders';
+import {
+  compositeFrag,
+  fullscreenVert,
+  layerFrag,
+  stripFrag,
+  stripVert,
+  titlePlateFrag,
+  worldFrag,
+  worldVert,
+} from './shaders';
 import {
   buildStripAtlas,
   FILM_H,
@@ -9,32 +18,53 @@ import {
   PIC_W,
   PITCH,
   type StripAtlasResources,
-  type UvRect,
 } from './stripAtlas';
 import type { Sound } from './sound';
-import type { FlashFrame } from '../content';
+import type { FlashFrame, WorldLayerId } from '../content';
 
 THREE.ColorManagement.enabled = false;
 
 export type EnginePhase = 'loading' | 'hold' | 'thread' | 'reel' | 'live';
 
+/** Real layout coordinates in CSS pixels measured from the DOM so every darkroom layer locks 1:1. */
+export interface WorldLayoutMetrics {
+  aboutCenterY: number;
+  workTopY: number;
+  workShiftX: number;
+  contactCenterY: number;
+}
+
 export interface V2EngineOptions {
   reducedMotion: boolean;
   frames: FlashFrame[];
   worldUrl: string;
+  layerUrls: Record<WorldLayerId, string>;
   author: string;
   sound: Sound;
   onProgress: (fraction: number) => void;
   onPhaseChange: (phase: EnginePhase) => void;
   onHold: (progress: number) => void;
-  onScrollProgress: (progress: number) => void;
+}
+
+interface PlacedLayer {
+  id: WorldLayerId;
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  tex: THREE.Texture;
+  imgAspect: number;
+  baseX: number;
+  baseY: number;
+  z: number;
+  /** Subtle pointer parallax offset in world units (1 unit = 10 CSS px) */
+  shiftX: number;
+  shiftY: number;
 }
 
 const HOLD_TIME = 1.05;
 const THREAD_TIME = 0.56;
-const REEL_STEP_DURS = [0.34, 0.30, 0.30, 0.32, 0.34, 0.36, 0.38, 0.42, 0.48, 0.54]; // crisp snap cuts
-const REEL_FINAL_HOLD = 0.18;
-const WORLD_WIDTH = 160;
+const REEL_STEP_DURS = [0.34, 0.30, 0.30, 0.32, 0.34, 0.36, 0.38, 0.42, 0.48, 0.54];
+const REEL_FINAL_HOLD = 0.16;
+const PX_PER_UNIT = 10; // Exact 1:1 CSS-pixel-to-world-unit mapping (10px = 1 world unit)
 const PLATE_W = 1400;
 const PLATE_H = 660;
 
@@ -93,6 +123,7 @@ export class V2Engine {
   private opts: V2EngineOptions;
   private renderer: THREE.WebGLRenderer;
   private rt: THREE.WebGLRenderTarget;
+  private heroRT: THREE.WebGLRenderTarget;
   private compositeScene = new THREE.Scene();
   private compositeMat: THREE.ShaderMaterial;
   private quadGeo = new THREE.PlaneGeometry(2, 2);
@@ -102,27 +133,30 @@ export class V2Engine {
   private canister: Canister | null = null;
   private atlas: StripAtlasResources | null = null;
 
-  // Continuous 35mm film strip scene (Phase 'reel')
+  // Running 35mm film strip scene (Phase 'reel')
   private reelScene = new THREE.Scene();
   private reelCam = new THREE.PerspectiveCamera(26, 1, 0.5, 4000);
   private reelMat: THREE.ShaderMaterial | null = null;
   private reelStrip: THREE.Mesh | null = null;
 
-  // Tall continuous monochrome darkroom mural scene (Phase 'live')
+  // Multi-layer 1:1 darkroom table world scene (Phase 'live' + GPU Hero capture!)
   private worldScene = new THREE.Scene();
-  private worldCam = new THREE.PerspectiveCamera(36, 1, 0.1, 1200);
+  private worldCam = new THREE.OrthographicCamera(-72, 72, 45, -45, 0.1, 200);
+  private heroCaptureCam = new THREE.OrthographicCamera(-80, 80, 45, -45, 0.1, 200);
   private worldMat: THREE.ShaderMaterial | null = null;
   private worldPlane: THREE.Mesh | null = null;
   private worldTex: THREE.Texture | null = null;
-  private worldImg: HTMLImageElement | null = null;
-  private worldAspect = 4 / 9;
-  private worldH = WORLD_WIDTH / (4 / 9);
-  private titleCanvas: HTMLCanvasElement | null = null;
   private titleTex: THREE.CanvasTexture | null = null;
-  private titleRectUv: UvRect = { minU: 0.2, maxU: 0.4, minV: 0.8, maxV: 0.95 };
+  private titleMesh: THREE.Mesh | null = null;
+  private titleMat: THREE.ShaderMaterial | null = null;
+  private placedLayers = new Map<WorldLayerId, PlacedLayer>();
 
-  // Strictly downward subtle-diagonal camera trajectory
-  private camCurve: THREE.CatmullRomCurve3 | null = null;
+  private layoutMetrics: WorldLayoutMetrics = {
+    aboutCenterY: 1350,
+    workTopY: 1850,
+    workShiftX: 2400,
+    contactCenterY: 2700,
+  };
 
   private phase: EnginePhase = 'loading';
   private viewW = 1;
@@ -144,15 +178,14 @@ export class V2Engine {
   // Reel instant snap-cut state
   private reelStart = 0;
   private reelSchedule: { start: number; end: number; frame: number }[] = [];
-  private reelTotalDur = 3.96;
+  private reelTotalDur = 3.94;
   private reelLastClickedFrame = 99;
   private rollDist = 140;
   private fullBleedDist = 60;
 
-  // Live downward scroll state
-  private targetProgress = 0;
-  private camProgress = 0;
-  private camVel = 0;
+  // Exact 1:1 pixel-locked camera coordinates (in CSS pixels from Hero top-left)
+  private camPxX = 0;
+  private camPxY = 0;
   private pointer = new THREE.Vector2(0, 0);
   private pointerSmooth = new THREE.Vector2(0, 0);
   private pointerIn = false;
@@ -173,6 +206,14 @@ export class V2Engine {
 
     this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.rt = new THREE.WebGLRenderTarget(2, 2, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      type: THREE.HalfFloatType,
+    });
+
+    // Dedicated exact 16:9 GPU render target for Cell 0 ("Andy Sarne") -> 100% pixel-identical handoff!
+    this.heroRT = new THREE.WebGLRenderTarget(1280, 720, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
@@ -201,7 +242,6 @@ export class V2Engine {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
 
-    // Precompute discrete snap-cut schedule: 10 -> 9 -> ... -> 1 -> 0
     let acc = 0;
     this.reelSchedule = REEL_STEP_DURS.map((dur, i) => {
       const entry = { start: acc, end: acc + dur, frame: FRAME_COUNT - 1 - i };
@@ -225,14 +265,15 @@ export class V2Engine {
       await document.fonts.ready;
     }
 
-    const total = this.opts.frames.length + 1;
+    const layerEntries = Object.entries(this.opts.layerUrls) as [WorldLayerId, string][];
+    const total = this.opts.frames.length + 1 + layerEntries.length;
     let done = 0;
     const bump = () => {
       done += 1;
       this.opts.onProgress(done / total);
     };
 
-    const [frameImgs, worldImg] = await Promise.all([
+    const [frameImgs, worldImg, layerImgs] = await Promise.all([
       Promise.all(
         this.opts.frames.map((f) =>
           loadImage(f.src).then((img) => {
@@ -245,6 +286,14 @@ export class V2Engine {
         bump();
         return img;
       }),
+      Promise.all(
+        layerEntries.map(([id, url]) =>
+          loadImage(url).then((img) => {
+            bump();
+            return [id, img] as const;
+          }),
+        ),
+      ),
     ]);
 
     const maxTex = this.renderer.capabilities.maxTextureSize;
@@ -252,18 +301,22 @@ export class V2Engine {
 
     this.atlas = buildStripAtlas(this.opts.frames, frameImgs, maxTex, maxAniso);
 
-    this.worldImg = worldImg;
-    this.worldAspect = worldImg.naturalWidth / Math.max(1, worldImg.naturalHeight);
-    this.worldH = WORLD_WIDTH / this.worldAspect;
     this.worldTex = new THREE.Texture(worldImg);
+    this.worldTex.wrapS = THREE.MirroredRepeatWrapping;
+    this.worldTex.wrapT = THREE.MirroredRepeatWrapping;
     this.worldTex.minFilter = THREE.LinearMipmapLinearFilter;
     this.worldTex.magFilter = THREE.LinearFilter;
     this.worldTex.anisotropy = Math.min(8, maxAniso);
     this.worldTex.generateMipmaps = true;
     this.worldTex.needsUpdate = true;
 
-    this.titleCanvas = renderTitlePlateCanvas(this.opts.author);
-    this.buildWorldScene();
+    this.titleTex = new THREE.CanvasTexture(renderTitlePlateCanvas(this.opts.author));
+    this.titleTex.minFilter = THREE.LinearFilter;
+    this.titleTex.magFilter = THREE.LinearFilter;
+    this.titleTex.generateMipmaps = false;
+    this.titleTex.needsUpdate = true;
+
+    this.buildWorldScene(layerImgs, maxAniso);
     this.buildReelScene();
 
     this.canister = createCanister(this.atlas);
@@ -273,6 +326,8 @@ export class V2Engine {
     this.renderer.compile(this.reelScene, this.reelCam);
     this.renderer.compile(this.worldScene, this.worldCam);
     this.renderer.compile(this.compositeScene, this.quadCam);
+
+    this.captureHeroFrame();
 
     this.holdShown = performance.now() / 1000;
     this.holdP = 0;
@@ -295,6 +350,8 @@ export class V2Engine {
       fragmentShader: stripFrag,
       uniforms: {
         tAtlas: { value: this.atlas.atlasTex },
+        tHeroFrame: { value: this.heroRT.texture },
+        uUseHeroTex: { value: 1.0 },
         uGrid: { value: this.atlas.grid },
         tEdge: { value: this.atlas.edgeTex },
         uEdgeRows: { value: this.atlas.edgeRows },
@@ -322,129 +379,218 @@ export class V2Engine {
     this.reelScene.add(this.reelStrip);
   }
 
-  private buildWorldScene() {
+  private buildWorldScene(layerImgs: readonly (readonly [WorldLayerId, HTMLImageElement])[], maxAniso: number) {
     this.worldScene.clear();
-    const geo = new THREE.PlaneGeometry(WORLD_WIDTH, this.worldH, 1, 1);
+    this.placedLayers.clear();
 
-    this.titleTex = new THREE.CanvasTexture(this.titleCanvas!);
-    this.titleTex.minFilter = THREE.LinearFilter;
-    this.titleTex.magFilter = THREE.LinearFilter;
-    this.titleTex.generateMipmaps = false;
-    this.titleTex.needsUpdate = true;
-
+    // Base continuous darkroom emulsion table covering the full Down -> Sideways -> Down span
+    const baseW = 1400;
+    const baseH = 1260;
+    const baseGeo = new THREE.PlaneGeometry(baseW, baseH, 1, 1);
     this.worldMat = new THREE.ShaderMaterial({
       vertexShader: worldVert,
       fragmentShader: worldFrag,
       uniforms: {
         tWorld: { value: this.worldTex },
-        tTitlePlate: { value: this.titleTex },
-        uTitleRect: { value: new THREE.Vector4(0.2, 0.8, 0.4, 0.95) },
-        uTitleReveal: { value: 1 },
-        uPointer: { value: new THREE.Vector2(0, 0) },
-        uWorldAspect: { value: this.worldAspect },
-        uTime: { value: 0 },
-        uHeroCenter: { value: new THREE.Vector2(0.5, 0.88) },
-        uHeroSpan: { value: new THREE.Vector2(0.7, 0.2) },
+        uTile: { value: new THREE.Vector2(3.6, 3.6) },
       },
-      depthWrite: true,
+      depthWrite: false,
+      depthTest: false,
     });
-
-    this.worldPlane = new THREE.Mesh(geo, this.worldMat);
+    this.worldPlane = new THREE.Mesh(baseGeo, this.worldMat);
+    this.worldPlane.position.set(220, -220, 0);
+    this.worldPlane.renderOrder = 0;
     this.worldScene.add(this.worldPlane);
+
+    // Individual photographic darkroom artwork layers (unique per section — zero fake shader rings!)
+    const layerConfig: Record<
+      WorldLayerId,
+      { z: number; opacity: number; boost: number; shiftX: number; shiftY: number; order: number }
+    > = {
+      // Hero: real dark eclipse + real pale moon + real botanical fern (3 separate depth layers!)
+      heroEclipse: { z: 0.2, opacity: 0.94, boost: 1.0, shiftX: 2.2, shiftY: 1.3, order: 1 },
+      heroMoon: { z: 0.4, opacity: 0.88, boost: 1.05, shiftX: -2.8, shiftY: -1.6, order: 2 },
+      heroFern: { z: 0.6, opacity: 0.82, boost: 0.96, shiftX: 3.4, shiftY: 1.9, order: 3 },
+      // About: torn archival paper strip + botanical reeds/thorns + solarized leaf print plate
+      aboutTornStrip: { z: 0.2, opacity: 0.42, boost: 0.90, shiftX: -1.8, shiftY: -1.0, order: 4 },
+      aboutReeds: { z: 0.5, opacity: 0.50, boost: 0.94, shiftX: 2.6, shiftY: 1.4, order: 5 },
+      aboutLeafPlate: { z: 0.3, opacity: 0.58, boost: 0.94, shiftX: -2.2, shiftY: 1.1, order: 6 },
+      // Work horizontal 35mm film-strip light-table: shattered glass shards -> optical prism -> torn moiré -> darkroom moth
+      workShards: { z: 0.3, opacity: 0.56, boost: 0.96, shiftX: 2.4, shiftY: 1.3, order: 7 },
+      workPrism: { z: 0.3, opacity: 0.56, boost: 0.96, shiftX: -2.5, shiftY: -1.2, order: 8 },
+      workMoire: { z: 0.3, opacity: 0.52, boost: 0.94, shiftX: 2.2, shiftY: -1.1, order: 9 },
+      workMoth: { z: 0.3, opacity: 0.62, boost: 0.96, shiftX: -2.4, shiftY: 1.2, order: 10 },
+      // Contact: warped optical stripe orb + registration crosshairs
+      contactOpOrb: { z: 0.3, opacity: 0.26, boost: 0.90, shiftX: 2.2, shiftY: 1.2, order: 11 },
+    };
+
+    for (const [id, img] of layerImgs) {
+      const cfg = layerConfig[id];
+      const tex = new THREE.Texture(img);
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = Math.min(4, maxAniso);
+      tex.generateMipmaps = true;
+      tex.needsUpdate = true;
+
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: worldVert,
+        fragmentShader: layerFrag,
+        uniforms: {
+          tLayer: { value: tex },
+          uOpacity: { value: cfg.opacity },
+          uBoost: { value: cfg.boost },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      });
+
+      const geo = new THREE.PlaneGeometry(1, 1, 1, 1);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = cfg.order;
+      mesh.frustumCulled = false;
+      this.worldScene.add(mesh);
+
+      this.placedLayers.set(id, {
+        id,
+        mesh,
+        mat,
+        tex,
+        imgAspect: img.naturalWidth / Math.max(1, img.naturalHeight),
+        baseX: 0,
+        baseY: 0,
+        z: cfg.z,
+        shiftX: cfg.shiftX,
+        shiftY: cfg.shiftY,
+      });
+    }
+
+    // Fused "Andy Sarne" emulsion typography plate (topmost inside Hero!)
+    this.titleMat = new THREE.ShaderMaterial({
+      vertexShader: worldVert,
+      fragmentShader: titlePlateFrag,
+      uniforms: {
+        tTitlePlate: { value: this.titleTex },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.titleMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 1, 1), this.titleMat);
+    this.titleMesh.renderOrder = 20;
+    this.titleMesh.frustumCulled = false;
+    this.worldScene.add(this.titleMesh);
+  }
+
+  /** Update real DOM layout positions so every darkroom artwork sits locked to its section. */
+  setLayoutMetrics(metrics: WorldLayoutMetrics) {
+    this.layoutMetrics = metrics;
+    this.layoutWorldElements();
+    if (this.phase !== 'live') {
+      this.captureHeroFrame();
+    }
+  }
+
+  /** Exact 1:1 CSS pixel offset of the viewport camera from Hero origin (0, 0). */
+  setCameraPixels(xPx: number, yPx: number) {
+    this.camPxX = xPx;
+    this.camPxY = yPx;
+  }
+
+  private layoutWorldElements() {
+    const visW = this.viewW / PX_PER_UNIT;
+    const visH = this.viewH / PX_PER_UNIT;
+    const narrow = this.viewW < 820;
+
+    // Configure orthographic worldCam so 1 world unit === exactly 10 CSS pixels!
+    this.worldCam.left = -visW * 0.5;
+    this.worldCam.right = visW * 0.5;
+    this.worldCam.top = visH * 0.5;
+    this.worldCam.bottom = -visH * 0.5;
+    this.worldCam.position.set(this.camPxX / PX_PER_UNIT, -this.camPxY / PX_PER_UNIT, 20);
+    this.worldCam.updateProjectionMatrix();
+
+    const place = (id: WorldLayerId, x: number, y: number, h: number) => {
+      const layer = this.placedLayers.get(id);
+      if (!layer) return;
+      layer.baseX = x;
+      layer.baseY = y;
+      layer.mesh.scale.set(h * layer.imgAspect, h, 1);
+      layer.mesh.position.set(x, y, layer.z);
+    };
+
+    const u = Math.min(visW, visH);
+
+    // 1) HERO (anchored at origin 0,0) — Real separated Eclipse + Moon + Botanical Fern
+    place('heroEclipse', -visW * (narrow ? 0.08 : 0.09), visH * (narrow ? 0.02 : 0.03), u * (narrow ? 0.88 : 0.82));
+    place('heroMoon', -visW * (narrow ? 0.25 : 0.24), -visH * (narrow ? 0.18 : 0.19), u * (narrow ? 0.68 : 0.64));
+    place('heroFern', -visW * (narrow ? 0.14 : 0.15), -visH * (narrow ? 0.08 : 0.07), u * (narrow ? 0.82 : 0.78));
+
+    // "Andy Sarne" typography fused directly in upper-right-center of Hero
+    if (this.titleMesh) {
+      const plateAspect = PLATE_W / PLATE_H;
+      const tw = visW * (narrow ? 0.80 : 0.44);
+      const th = tw / plateAspect;
+      const tx = visW * (narrow ? 0.40 : 0.38) - tw * 0.5;
+      const ty = visH * (narrow ? 0.30 : 0.34) - th * 0.5;
+      this.titleMesh.scale.set(tw, th, 1);
+      this.titleMesh.position.set(tx, ty, 1.0);
+    }
+
+    // 2) ABOUT & TECH STACK (scrolled strictly downward 1:1!)
+    const aboutY = -this.layoutMetrics.aboutCenterY / PX_PER_UNIT;
+    place('aboutTornStrip', -visW * (narrow ? 0.36 : 0.40), aboutY, visH * 0.78);
+    place('aboutReeds', -visW * (narrow ? 0.24 : 0.32), aboutY - visH * 0.05, visH * 0.54);
+    place('aboutLeafPlate', visW * (narrow ? 0.38 : 0.37), aboutY + visH * 0.02, visH * 0.64);
+
+    // 3) SELECTED WORK HORIZONTAL 35MM FILM-STRIP LIGHT TABLE (panning 1:1 sideways!)
+    const workY = -this.layoutMetrics.workTopY / PX_PER_UNIT;
+    const wSpan = Math.max(visW * 1.4, this.layoutMetrics.workShiftX / PX_PER_UNIT);
+    place('workShards', wSpan * 0.08, workY + visH * 0.22, visH * 0.80);
+    place('workPrism', wSpan * 0.38, workY - visH * 0.16, visH * 0.78);
+    place('workMoire', wSpan * 0.64, workY + visH * 0.22, visH * 0.72);
+    place('workMoth', wSpan * 0.96, workY + visH * 0.30, visH * 0.38);
+
+    // 4) CONTACT & SARNE BLOG PREVIEW (scrolled strictly downward 1:1 from right end of strip!)
+    const contactX = this.layoutMetrics.workShiftX / PX_PER_UNIT;
+    const contactY = -this.layoutMetrics.contactCenterY / PX_PER_UNIT;
+    place('contactOpOrb', contactX - visW * (narrow ? 0.30 : 0.35), contactY - visH * 0.14, u * 0.64);
   }
 
   /**
-   * Compute strictly downward subtle-diagonal camera trajectory AND an exact 16:9
-   * Hero aperture rectangle so Cell 0 swaps into Phase 'live' with ZERO stretch!
+   * Render worldScene at Hero rest pose (cam = 0,0; pointer = 0,0) using an exact 16:9
+   * aperture orthographic camera into heroRT so Cell 0 is 100% pixel-identical to live Hero!
    */
-  private computeWorldRig() {
-    if (!this.worldMat) return;
-    const aspect = Math.max(0.4, this.viewW / Math.max(1, this.viewH));
-    const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.worldCam.fov / 2));
+  private captureHeroFrame() {
+    if (!this.worldPlane) return;
+    const visW = this.viewW / PX_PER_UNIT;
+    const visH = this.viewH / PX_PER_UNIT;
+    const aspect = visW / Math.max(0.001, visH);
     const picAspect = PIC_W / PIC_H;
 
-    // Exact cover fractions of the 16:9 film aperture visible inside this viewport
     const fracW = aspect >= picAspect ? 1 : aspect / picAspect;
     const fracH = aspect >= picAspect ? picAspect / aspect : 1;
+    const apW = visW / fracW;
+    const apH = visH / fracH;
 
-    // Pick visW so BOTH the viewport AND its full 16:9 Hero aperture stay inside the tall mural
-    const maxVisWByAp = WORLD_WIDTH * 0.92 * fracW;
-    const maxVisHByAp = this.worldH * 0.28 * fracH;
-    const narrow = aspect < 0.95;
-    const desiredVisW = WORLD_WIDTH * (narrow ? 0.28 : 0.74);
-    const visW = Math.min(maxVisWByAp, maxVisHByAp * aspect, desiredVisW);
-    const visH = visW / aspect;
-    const z = visH / (2 * tanHalf);
+    this.heroCaptureCam.left = -apW * 0.5;
+    this.heroCaptureCam.right = apW * 0.5;
+    this.heroCaptureCam.top = apH * 0.5;
+    this.heroCaptureCam.bottom = -apH * 0.5;
+    this.heroCaptureCam.position.set(0, 0, 20);
+    this.heroCaptureCam.updateProjectionMatrix();
 
-    const apWorldW = visW / fracW;
-    const apWorldH = visH / fracH;
-    const apHalfU = (apWorldW * 0.5) / WORLD_WIDTH;
-    const apHalfV = (apWorldH * 0.5) / this.worldH;
-    const halfU = (visW * 0.5) / WORLD_WIDTH;
-    const halfV = (visH * 0.5) / this.worldH;
-
-    const clampU = (u: number, padU: number) => Math.max(padU + 0.004, Math.min(1 - padU - 0.004, u));
-    const clampV = (v: number, padV: number) => Math.max(padV + 0.004, Math.min(1 - padV - 0.004, v));
-
-    const uvToWorld = (u: number, v: number, padU: number, padV: number) =>
-      new THREE.Vector3(
-        (clampU(u, padU) - 0.5) * WORLD_WIDTH,
-        (clampV(v, padV) - 0.5) * this.worldH,
-        z,
-      );
-
-    // Strictly downward journey with a gentle subtle diagonal S-sway (zero U-turns!)
-    const heroU = clampU(0.50, apHalfU);
-    const heroV = clampV(0.895, apHalfV);
-    const wpHero = new THREE.Vector3((heroU - 0.5) * WORLD_WIDTH, (heroV - 0.5) * this.worldH, z);
-    const wpMid1 = uvToWorld(0.43, 0.64, halfU, halfV);
-    const wpMid2 = uvToWorld(0.57, 0.38, halfU, halfV);
-    const wpEnd = uvToWorld(0.48, 0.11, halfU, halfV);
-
-    this.camCurve = new THREE.CatmullRomCurve3([wpHero, wpMid1, wpMid2, wpEnd], false, 'centripetal', 0.45);
-
-    // Exact 16:9 world UV aperture matching Cell 0 of the film strip pixel-for-pixel
-    const apertureRectUv: UvRect = {
-      minU: heroU - apHalfU,
-      maxU: heroU + apHalfU,
-      minV: heroV - apHalfV,
-      maxV: heroV + apHalfV,
-    };
-
-    const spanU = halfU * 2;
-    const spanV = halfV * 2;
-    const hMinU = heroU - halfU;
-    const hMinV = heroV - halfV;
-
-    // Aspect-locked "Andy Sarne" in the upper-right-center of the visible Hero viewport
-    const plateAspect = PLATE_W / PLATE_H;
-    const rectW = (narrow ? spanU * 0.80 : spanU * 0.44) * WORLD_WIDTH;
-    const rectH = rectW / plateAspect;
-    const du = rectW / WORLD_WIDTH;
-    const dv = rectH / this.worldH;
-
-    const maxU = narrow ? hMinU + spanU * 0.90 : hMinU + spanU * 0.88;
-    const minU = maxU - du;
-    const maxV = narrow ? hMinV + spanV * 0.80 : hMinV + spanV * 0.84;
-    const minV = maxV - dv;
-    this.titleRectUv = { minU, maxU, minV, maxV };
-
-    this.worldMat.uniforms.uTitleRect.value.set(minU, minV, maxU, maxV);
-    this.worldMat.uniforms.uWorldAspect.value = this.worldAspect;
-    this.worldMat.uniforms.uHeroCenter.value.set(heroU, heroV);
-    this.worldMat.uniforms.uHeroSpan.value.set(spanU, spanV);
-
-    if (this.atlas && this.worldImg && this.titleCanvas) {
-      this.atlas.updateHeroCell(
-        this.worldImg,
-        apertureRectUv,
-        { u: heroU, v: heroV },
-        { du: spanU, dv: spanV },
-        this.worldAspect,
-        this.titleCanvas,
-        this.titleRectUv,
-      );
+    // Ensure layers sit at exact rest position (pointer = 0, 0) during Hero capture
+    for (const layer of this.placedLayers.values()) {
+      layer.mesh.position.set(layer.baseX, layer.baseY, layer.z);
     }
+
+    this.renderer.setRenderTarget(this.heroRT);
+    this.renderer.setClearColor(0x0a0a0c, 1);
+    this.renderer.clear();
+    this.renderer.render(this.worldScene, this.heroCaptureCam);
+    this.renderer.setRenderTarget(null);
   }
 
   private computeReelDistances() {
@@ -452,7 +598,6 @@ export class V2Engine {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.reelCam.fov / 2));
     const stripVisH = FILM_H / (aspect < 0.7 ? 0.34 : 0.48);
     this.rollDist = stripVisH / (2 * tanHalf);
-    // Exact full-bleed cover distance (no fudge factor -> pixel-identical handoff into live Hero!)
     this.fullBleedDist = Math.min((PIC_H * 0.5) / tanHalf, (PIC_W * 0.5) / (tanHalf * aspect));
   }
 
@@ -477,10 +622,6 @@ export class V2Engine {
     if (ndc) this.pointer.set(ndc.x, ndc.y);
   }
 
-  setTargetProgress(p: number) {
-    this.targetProgress = clamp01(p);
-  }
-
   skipIntro() {
     if (this.phase !== 'live') {
       this.enterLive(true);
@@ -491,24 +632,24 @@ export class V2Engine {
     this.holdP = 0;
     this.holding = false;
     this.holdShown = performance.now() / 1000;
-    this.targetProgress = 0;
-    this.camProgress = 0;
-    this.camVel = 0;
+    this.camPxX = 0;
+    this.camPxY = 0;
+    this.captureHeroFrame();
     this.setPhase('hold');
     this.opts.onHold(0);
     this.opts.sound.click(0.5, 0, 0);
   }
 
   private enterReel() {
+    this.captureHeroFrame();
     this.reelStart = performance.now() / 1000;
     this.reelLastClickedFrame = 99;
     this.setPhase('reel');
   }
 
   private enterLive(skipped = false) {
-    this.targetProgress = 0;
-    this.camProgress = 0;
-    this.camVel = 0;
+    this.camPxX = 0;
+    this.camPxY = 0;
     this.setPhase('live');
     if (!skipped) {
       this.opts.sound.click(1.0, 0, 0);
@@ -540,11 +681,11 @@ export class V2Engine {
     this.reelCam.aspect = w / h;
     this.reelCam.updateProjectionMatrix();
 
-    this.worldCam.aspect = w / h;
-    this.worldCam.updateProjectionMatrix();
-
     this.computeReelDistances();
-    this.computeWorldRig();
+    this.layoutWorldElements();
+    if (this.worldPlane) {
+      this.captureHeroFrame();
+    }
   }
 
   private tick() {
@@ -554,7 +695,7 @@ export class V2Engine {
 
     this.compositeMat.uniforms.uTime.value = now;
 
-    const k = 1 - Math.exp(-dt * 4.2);
+    const k = 1 - Math.exp(-dt * 4.5);
     this.pointerSmooth.lerp(this.pointerIn ? this.pointer : ZERO_V2, k);
 
     if (this.phase === 'loading') {
@@ -574,7 +715,7 @@ export class V2Engine {
       return;
     }
 
-    this.renderLiveWorld(now, dt);
+    this.renderLiveWorld();
   }
 
   private renderCanister(now: number, dt: number) {
@@ -729,7 +870,6 @@ export class V2Engine {
       }
     }
 
-    // Calm zoom from bordered 35mm strip to exact full-bleed across the first 5 frames
     const zoomEndTime = this.reelSchedule[4]?.end ?? 1.6;
     const zoomT = clamp01(elapsed / Math.max(0.4, zoomEndTime));
     const camZ = THREE.MathUtils.lerp(this.rollDist, this.fullBleedDist, easeInOutCubic(zoomT));
@@ -738,7 +878,6 @@ export class V2Engine {
     this.reelCam.rotation.set(0, 0, 0);
     this.reelCam.updateProjectionMatrix();
 
-    // Exact integer snap-cut frame (zero horizontal slide / zero dizziness)
     this.reelMat.uniforms.uOffset.value = frameInt;
     this.reelMat.uniforms.uTime.value = now;
 
@@ -757,33 +896,23 @@ export class V2Engine {
     this.renderer.render(this.compositeScene, this.quadCam);
   }
 
-  private renderLiveWorld(now: number, dt: number) {
-    if (!this.worldMat || !this.camCurve) return;
+  private renderLiveWorld() {
+    if (!this.worldPlane) return;
     const reduced = this.opts.reducedMotion;
 
-    const prevP = this.camProgress;
-    const chaseRate = reduced ? 20 : 8.5;
-    this.camProgress += (this.targetProgress - this.camProgress) * (1 - Math.exp(-dt * chaseRate));
-    if (Math.abs(this.targetProgress - this.camProgress) < 0.0002) {
-      this.camProgress = this.targetProgress;
-    }
-
-    const instVel = (this.camProgress - prevP) / Math.max(dt, 0.001);
-    this.camVel += (instVel - this.camVel) * (1 - Math.exp(-dt * 10));
-
-    const camPt = this.camCurve.getPoint(this.camProgress);
-    const tangent = this.camCurve.getTangent(this.camProgress);
-
-    this.worldCam.position.copy(camPt);
-    this.worldCam.rotation.set(0, 0, 0);
+    // Exact 1:1 zero-lag pixel lock so HTML sections & 35mm film strip stick physically to the darkroom table!
+    this.worldCam.position.set(this.camPxX / PX_PER_UNIT, -this.camPxY / PX_PER_UNIT, 20);
     this.worldCam.updateProjectionMatrix();
 
-    if (reduced) {
-      this.worldMat.uniforms.uPointer.value.set(0, 0);
-      this.worldMat.uniforms.uTime.value = 0;
-    } else {
-      this.worldMat.uniforms.uPointer.value.copy(this.pointerSmooth);
-      this.worldMat.uniforms.uTime.value = now;
+    // Subtle independent mouse-hover parallax on the REAL photographic darkroom elements
+    const px = reduced ? 0 : this.pointerSmooth.x;
+    const py = reduced ? 0 : this.pointerSmooth.y;
+    for (const layer of this.placedLayers.values()) {
+      layer.mesh.position.set(
+        layer.baseX + px * layer.shiftX,
+        layer.baseY + py * layer.shiftY,
+        layer.z,
+      );
     }
 
     this.renderer.setRenderTarget(this.rt);
@@ -794,13 +923,10 @@ export class V2Engine {
     const cu = this.compositeMat.uniforms;
     cu.uMode.value = 2;
     cu.uExposure.value = 1.0;
-    const vMag = THREE.MathUtils.clamp(this.camVel * 0.008, -0.009, 0.009);
-    cu.uVelVec.value.set(tangent.x * vMag, tangent.y * vMag);
+    cu.uVelVec.value.set(0, 0);
 
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.compositeScene, this.quadCam);
-
-    this.opts.onScrollProgress(this.camProgress);
   }
 
   dispose() {
@@ -812,11 +938,20 @@ export class V2Engine {
     this.reelMat?.dispose();
     this.worldTex?.dispose();
     this.titleTex?.dispose();
+    this.titleMesh?.geometry.dispose();
+    this.titleMat?.dispose();
+    for (const layer of this.placedLayers.values()) {
+      layer.mesh.geometry.dispose();
+      layer.mat.dispose();
+      layer.tex.dispose();
+    }
+    this.placedLayers.clear();
     this.worldPlane?.geometry.dispose();
     this.worldMat?.dispose();
     this.compositeMat.dispose();
     this.quadGeo.dispose();
     this.rt.dispose();
+    this.heroRT.dispose();
     this.renderer.dispose();
   }
 }

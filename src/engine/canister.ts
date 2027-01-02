@@ -180,6 +180,8 @@ export function createCanister(atlas: StripAtlasResources): Canister {
 
   const leaderUniforms: Record<string, THREE.IUniform> = {
     tAtlas: { value: atlas.atlasTex },
+    tHeroFrame: { value: atlas.atlasTex },
+    uUseHeroTex: { value: 0.0 },
     uGrid: { value: atlas.grid },
     tEdge: { value: atlas.edgeTex },
     uEdgeRows: { value: atlas.edgeRows },
