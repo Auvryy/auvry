@@ -1,4 +1,4 @@
-// Two real shutter clicks recorded from a Holga film camera (public domain, see README).
+// Two public-domain mechanical film camera shutter clicks loaded via Web Audio.
 // Nothing here is synthesised: each advance plays one of the recordings,
 // with a slight change of speed and level so a run of them never repeats exactly.
 // On the desk, a quiet loop of music plays under everything (see README for where it came from).
