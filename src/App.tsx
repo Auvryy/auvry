@@ -3,14 +3,13 @@ import {
   flashFrames,
   projects,
   site,
-  techStack,
   worldAsset,
   worldLayerAssets,
   type ProjectItem,
 } from './content';
 import { Sound } from './engine/sound';
 import { V2Engine, type EnginePhase } from './engine/V2Engine';
-import { TechIcon } from './components/TechIcons';
+import { TECH_LOGOS, TechLogo } from './components/TechIcons';
 import { FilmFrame } from './components/FilmFrame';
 import { ProjectLightbox } from './components/ProjectLightbox';
 
@@ -36,7 +35,7 @@ export default function App() {
   const holdDownAtRef = useRef<number>(0);
   const phaseRef = useRef<EnginePhase>('loading');
   const lightboxOpenRef = useRef<boolean>(false);
-  const colorModeRef = useRef<boolean>(false);
+  const colorModeRef = useRef<boolean>(true);
 
   // Smooth scroll refs (shared between wheel damper, nav jumps, and rAF strip damper)
   const wheelTargetYRef = useRef<number>(0);
@@ -51,7 +50,7 @@ export default function App() {
   const [activeZone, setActiveZone] = useState<ActiveZone>('hero');
   const [activeFrameIdx, setActiveFrameIdx] = useState(0);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [colorMode, setColorMode] = useState(false);
+  const [colorMode, setColorMode] = useState(true);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   phaseRef.current = phase;
@@ -277,7 +276,7 @@ export default function App() {
       );
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const waveTargets = appRef.current?.querySelectorAll<HTMLElement>(
-        '.v2-strip-cell, .v2-blog-preview, .v2-strip-tape, .v2-film',
+        '.v2-strip-cell, .v2-blog-preview, .v2-strip-tape, .v2-film, .v2-stack__item, .v2-about-portrait',
       );
       waveTargets?.forEach((el) => {
         if (reduced) {
@@ -333,17 +332,25 @@ export default function App() {
       }
 
       if (about && runway && contact) {
+        const diag = window.innerWidth < 820 ? 0.22 : 0.34;
         const workTopY = runway.offsetTop;
         const aboutCenterY = about.offsetTop + about.offsetHeight * 0.5 - window.innerHeight * 0.5;
-        const contactCenterY =
-          workTopY +
-          (contact.offsetTop - (workTopY + maxShiftXRef.current)) +
+        const aboutCenterX = aboutCenterY * diag;
+        const workStartX = workTopY * diag;
+        const afterContactY =
+          contact.offsetTop -
+          (workTopY + maxShiftXRef.current) +
           contact.offsetHeight * 0.5 -
           window.innerHeight * 0.5;
+        const contactCenterY = workTopY + afterContactY;
+        const contactCenterX = workStartX + maxShiftXRef.current + afterContactY * diag;
         engineRef.current?.setLayoutMetrics({
+          aboutCenterX,
           aboutCenterY,
+          workStartX,
           workTopY,
           workShiftX: maxShiftXRef.current,
+          contactCenterX,
           contactCenterY,
         });
       }
@@ -426,6 +433,7 @@ export default function App() {
       const runwayTop = runway?.offsetTop ?? window.innerHeight * 2;
       const maxShift = maxShiftXRef.current;
       const runwayEnd = runwayTop + maxShift;
+      const diag = window.innerWidth < 820 ? 0.22 : 0.34;
 
       let targetShift = 0;
       let camY = y;
@@ -441,7 +449,7 @@ export default function App() {
         camY = runwayTop + (y - runwayEnd);
       }
 
-      // Silky cinema-reel damping on horizontal strip (1:1 synced with WebGL camera X!)
+      // Silky cinema-reel damping on horizontal strip (1:1 synced with diagonal + sideways WebGL camera!)
       if (reducedMotion) {
         smoothStripRef.current = targetShift;
       } else {
@@ -456,7 +464,7 @@ export default function App() {
       if (track) {
         track.style.transform = `translate3d(${(-stripShift).toFixed(1)}px, 0, 0)`;
       }
-      engineRef.current?.setCameraPixels(stripShift, camY);
+      engineRef.current?.setCameraPixels(camY * diag + stripShift, camY);
 
       if (maxShift > 1) {
         const frac = Math.max(0, Math.min(1, stripShift / maxShift));
@@ -562,7 +570,7 @@ export default function App() {
   const handleReplay = useCallback(() => {
     void soundRef.current?.unlock();
     setLightboxIdx(null);
-    setColorMode(false);
+    setColorMode(true);
     wheelActiveRef.current = false;
     window.scrollTo({ top: 0, behavior: 'auto' });
     engineRef.current?.replay();
@@ -723,18 +731,36 @@ export default function App() {
             <div className="v2-hero-spacer" aria-hidden="true" />
 
             <section ref={aboutRef} id="about" className="v2-section v2-section--about" aria-label="About and stack">
-              <div className="v2-about">
-                <h2 className="v2-section-title">About</h2>
-                <p className="v2-bio">{site.bio}</p>
+              <div className="v2-about-grid">
+                <div className="v2-about">
+                  <h2 className="v2-section-title">About</h2>
+                  <p className="v2-bio">{site.bio}</p>
 
-                <ul className="v2-stack" aria-label="Technology stack">
-                  {techStack.map((tech) => (
-                    <li key={tech.id} className="v2-stack__item">
-                      <TechIcon id={tech.id} />
-                      <span>{tech.label}</span>
-                    </li>
-                  ))}
-                </ul>
+                  <ul className="v2-stack" aria-label="Technology stack">
+                    {TECH_LOGOS.map((tech) => (
+                      <li
+                        key={tech.id}
+                        className="v2-stack__item"
+                        title={tech.name}
+                        aria-label={tech.name}
+                      >
+                        <TechLogo item={tech} />
+                        <span className="sr-only">{tech.name}</span>
+                        <span className="v2-stack__tip" aria-hidden="true">
+                          {tech.name}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <figure className="v2-about-portrait">
+                  <img
+                    src={site.avatar}
+                    alt={site.author}
+                    className="v2-about-portrait__img"
+                  />
+                </figure>
               </div>
             </section>
 
