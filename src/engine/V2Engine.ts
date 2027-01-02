@@ -683,8 +683,8 @@ export class V2Engine {
     // 2) ABOUT (anchored cleanly along the diagonal scroll path — torn strip & botanical leaf plate, zero grass!)
     const aboutX = this.layoutMetrics.aboutCenterX / PX_PER_UNIT;
     const aboutY = -this.layoutMetrics.aboutCenterY / PX_PER_UNIT;
-    place('aboutTornStrip', aboutX - visW * (narrow ? 0.36 : 0.43), aboutY + visH * 0.06, visH * 0.48);
-    place('aboutLeafPlate', aboutX + visW * (narrow ? 0.36 : 0.42), aboutY + visH * 0.06, visH * 0.46);
+    place('aboutTornStrip', aboutX - visW * (narrow ? 0.36 : 0.43), aboutY + visH * 0.02, visH * 0.50);
+    place('aboutLeafPlate', aboutX + visW * (narrow ? 0.36 : 0.42), aboutY + visH * 0.02, visH * 0.48);
 
     // 3) SELECTED WORK HORIZONTAL LIGHT TABLE (optical blossom dial + moth, zero shattered glass!)
     const workStartX = this.layoutMetrics.workStartX / PX_PER_UNIT;

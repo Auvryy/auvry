@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  certificates,
   flashFrames,
   projects,
   site,
@@ -12,11 +13,12 @@ import { V2Engine, type EnginePhase } from './engine/V2Engine';
 import { TECH_LOGOS, TechLogo } from './components/TechIcons';
 import { FilmFrame } from './components/FilmFrame';
 import { ProjectLightbox } from './components/ProjectLightbox';
+import { CertificateLightbox } from './components/CertificateLightbox';
 
 type ActiveZone = 'hero' | 'about' | 'work' | 'contact';
 
 const INTERACTIVE_SELECTOR =
-  'a, button, input, textarea, select, video, [role="button"], .v2-strip-cell, .v2-strip-caption-btn, .v2-blog-preview, .v2-lightbox';
+  'a, button, input, textarea, select, video, [role="button"], .v2-strip-cell, .v2-strip-caption-btn, .v2-blog-preview, .v2-cert-link, .v2-lightbox';
 
 export default function App() {
   const appRef = useRef<HTMLDivElement | null>(null);
@@ -52,9 +54,10 @@ export default function App() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [colorMode, setColorMode] = useState(true);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [certIdx, setCertIdx] = useState<number | null>(null);
 
   phaseRef.current = phase;
-  lightboxOpenRef.current = lightboxIdx !== null;
+  lightboxOpenRef.current = lightboxIdx !== null || certIdx !== null;
   colorModeRef.current = colorMode;
 
   useEffect(() => {
@@ -570,10 +573,33 @@ export default function App() {
   const handleReplay = useCallback(() => {
     void soundRef.current?.unlock();
     setLightboxIdx(null);
+    setCertIdx(null);
     setColorMode(true);
     wheelActiveRef.current = false;
     window.scrollTo({ top: 0, behavior: 'auto' });
     engineRef.current?.replay();
+  }, []);
+
+  const openCert = useCallback((idx: number) => {
+    void soundRef.current?.unlock();
+    soundRef.current?.click(0.56, 0, 0);
+    wheelActiveRef.current = false;
+    setCertIdx(idx);
+  }, []);
+
+  const closeCert = useCallback(() => {
+    soundRef.current?.click(0.42, 0, 1);
+    setCertIdx(null);
+  }, []);
+
+  const prevCert = useCallback(() => {
+    soundRef.current?.click(0.48, 0, 1);
+    setCertIdx((prev) => (prev === null ? null : (prev - 1 + certificates.length) % certificates.length));
+  }, []);
+
+  const nextCert = useCallback(() => {
+    soundRef.current?.click(0.48, 0, 0);
+    setCertIdx((prev) => (prev === null ? null : (prev + 1) % certificates.length));
   }, []);
 
   const openProject = useCallback((project: ProjectItem) => {
@@ -620,7 +646,8 @@ export default function App() {
   }, [handleReplay, handleSkip, phase, toggleSound]);
 
   const activeLightboxProject = lightboxIdx !== null ? projects[lightboxIdx] ?? null : null;
-  const isLightboxOpen = activeLightboxProject !== null;
+  const activeCert = certIdx !== null ? certificates[certIdx] ?? null : null;
+  const isLightboxOpen = activeLightboxProject !== null || activeCert !== null;
 
   const acetateStyle = {
     '--acetate-tex': `url("${import.meta.env.BASE_URL}frames/film-acetate.webp")`,
@@ -752,6 +779,27 @@ export default function App() {
                       </li>
                     ))}
                   </ul>
+
+                  <div className="v2-certs" aria-label="Certifications">
+                    <span className="v2-certs__label">Certifications</span>
+                    <ul className="v2-certs__list">
+                      {certificates.map((cert, idx) => (
+                        <li key={cert.id}>
+                          <button
+                            type="button"
+                            className="v2-cert-link"
+                            onClick={() => openCert(idx)}
+                            tabIndex={isLightboxOpen ? -1 : 0}
+                          >
+                            <span className="v2-cert-link__title">{cert.title}</span>
+                            <span className="v2-cert-link__meta">
+                              {cert.issuer} · {cert.date} ↗
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
 
                 <figure className="v2-about-portrait">
@@ -958,6 +1006,15 @@ export default function App() {
             onClose={closeLightbox}
             onPrev={prevProject}
             onNext={nextProject}
+          />
+
+          <CertificateLightbox
+            cert={activeCert}
+            index={certIdx ?? 0}
+            total={certificates.length}
+            onClose={closeCert}
+            onPrev={prevCert}
+            onNext={nextCert}
           />
         </>
       )}

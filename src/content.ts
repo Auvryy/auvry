@@ -10,6 +10,16 @@ export interface FlashFrame {
   yFrac: number;
 }
 
+export interface CertificateItem {
+  id: string;
+  title: string;
+  issuer: string;
+  date: string;
+  hours: string;
+  code: string;
+  image: string;
+}
+
 export interface ProjectItem {
   id: string;
   frameCode: string;
@@ -80,6 +90,27 @@ export const flashFrames: FlashFrame[] = [
 ];
 
 export const worldAsset = asset('frames/world-canvas.jpg');
+
+export const certificates: CertificateItem[] = [
+  {
+    id: 'dict-infosec',
+    title: 'Introduction to Information Security',
+    issuer: 'DICT ICT Academy',
+    date: 'Oct 2026',
+    hours: '20h',
+    code: 'ICTA_R2_DWIWURs_2026_108',
+    image: asset('certs/dict-infosec.webp'),
+  },
+  {
+    id: 'dict-cyber-threats',
+    title: 'Protecting Digital Assets from Cyber Threats',
+    issuer: 'DICT ICT Academy',
+    date: 'Oct 2026',
+    hours: '20h',
+    code: 'ICTA_R2_DWIWURs_2026_104',
+    image: asset('certs/dict-cyber-threats.webp'),
+  },
+];
 
 export const projects: ProjectItem[] = [
   {
